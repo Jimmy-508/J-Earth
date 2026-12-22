@@ -38,19 +38,36 @@
   #flare{position:fixed;inset:0;pointer-events:none;z-index:4;overflow:hidden;
     mix-blend-mode:screen}
   #flare .el{position:absolute;left:0;top:0;will-change:transform,opacity;opacity:0}
-  #flareGlow{width:340px;height:340px;margin:-170px 0 0 -170px;border-radius:50%;
-    background:radial-gradient(circle,rgba(255,252,244,.95) 0%,rgba(255,236,196,.55) 18%,
-      rgba(255,205,140,.20) 42%,rgba(255,180,110,.05) 68%,transparent 72%)}
-  #flareHalo{width:560px;height:560px;margin:-280px 0 0 -280px;border-radius:50%;
-    background:radial-gradient(circle,transparent 58%,rgba(255,214,160,.10) 66%,
-      rgba(255,190,130,.05) 74%,transparent 80%)}
-  #flareStreak{width:920px;height:26px;margin:-13px 0 0 -460px;
-    background:linear-gradient(90deg,transparent,rgba(255,220,170,.10) 22%,
-      rgba(255,244,220,.85) 50%,rgba(255,220,170,.10) 78%,transparent);
+  /* veiling glare: the whole frame warms toward the sun */
+  #flareVeil{width:150vmax;height:150vmax;margin:-75vmax 0 0 -75vmax;
+    border-radius:50%;
+    background:radial-gradient(circle,rgba(255,214,160,.13) 0%,
+      rgba(255,186,120,.06) 20%,rgba(255,170,105,.018) 34%,
+      transparent 50%)}
+  #flareGlow{width:560px;height:560px;margin:-280px 0 0 -280px;border-radius:50%;
+    background:radial-gradient(circle,rgba(255,255,250,1) 0%,rgba(255,246,222,.82) 7%,
+      rgba(255,228,178,.48) 17%,rgba(255,205,140,.24) 29%,
+      rgba(255,182,112,.09) 44%,transparent 54%)}
+  #flareHalo{width:700px;height:700px;margin:-350px 0 0 -350px;border-radius:50%;
+    background:radial-gradient(circle,rgba(255,220,170,.05) 0%,transparent 36%,
+      rgba(255,216,162,.12) 48%,rgba(255,196,138,.06) 55%,
+      rgba(170,205,255,.03) 60%,transparent 66%)}
+  /* diffraction sunstar: eight fine aperture rays */
+  #flareSpikes{width:680px;height:680px;margin:-340px 0 0 -340px;
+    border-radius:50%;filter:blur(1.2px);
+    background:repeating-conic-gradient(from 14deg,
+      transparent 0deg,rgba(255,242,216,.50) 1.1deg,
+      transparent 2.6deg,transparent 45deg);
+    -webkit-mask-image:radial-gradient(circle,#000 0%,rgba(0,0,0,.55) 30%,transparent 52%);
+            mask-image:radial-gradient(circle,#000 0%,rgba(0,0,0,.55) 30%,transparent 52%)}
+  #flareStreak{width:1240px;height:30px;margin:-15px 0 0 -620px;
+    background:linear-gradient(90deg,transparent,rgba(165,205,255,.14) 16%,
+      rgba(255,220,170,.22) 34%,rgba(255,248,230,.95) 50%,
+      rgba(255,220,170,.22) 66%,rgba(165,205,255,.14) 84%,transparent);
     -webkit-mask-image:linear-gradient(180deg,transparent,#000 50%,transparent);
             mask-image:linear-gradient(180deg,transparent,#000 50%,transparent)}
-  #flareStreakV{width:22px;height:520px;margin:-260px 0 0 -11px;
-    background:linear-gradient(180deg,transparent,rgba(255,230,190,.28) 50%,transparent);
+  #flareStreakV{width:24px;height:640px;margin:-320px 0 0 -12px;
+    background:linear-gradient(180deg,transparent,rgba(255,232,196,.42) 50%,transparent);
     -webkit-mask-image:linear-gradient(90deg,transparent,#000 50%,transparent);
             mask-image:linear-gradient(90deg,transparent,#000 50%,transparent)}
   .ghost{border-radius:50%}
@@ -205,11 +222,13 @@
 <div id="scene"></div>
 <div id="vignette"></div>
 <div id="flare">
+  <div class="el" id="flareVeil"></div>
   <div class="el" id="flareHalo"></div>
   <div class="el ghost" data-g="0"></div>
   <div class="el ghost" data-g="1"></div>
   <div class="el ghost" data-g="2"></div>
   <div class="el ghost" data-g="3"></div>
+  <div class="el" id="flareSpikes"></div>
   <div class="el" id="flareStreak"></div>
   <div class="el" id="flareStreakV"></div>
   <div class="el" id="flareGlow"></div>
@@ -964,8 +983,8 @@ var earthMat=new THREE.ShaderMaterial({
     '  float ember=exp(-pow((ndl+0.11)/0.080,2.0));',
     '  col*=mix(vec3(1.0),vec3(1.16,0.74,0.48),term*0.52);',
     '  col*=mix(vec3(1.0),vec3(1.05,0.55,0.36),ember*0.42);',
-    '  col+=term*fres*vec3(0.55,0.22,0.06);',
-    '  col+=ember*fres*vec3(0.38,0.12,0.03);',
+    '  col+=term*fres*vec3(0.88,0.35,0.09);',
+    '  col+=ember*fres*vec3(0.56,0.17,0.04);',
     '  if(ocean>0.01){',
     '    float wn1=noise3(vDir*120.0+vec3(uTime*0.05,0.0,0.0))-0.5;',
     '    float wn2=noise3(vDir*120.0+vec3(31.0,uTime*0.04,0.0))-0.5;',
@@ -1023,14 +1042,14 @@ function atmoMaterial(strength,scale){
       '  float phase=(1.0-g*g)/pow(1.0+g*g-2.0*g*cosT,1.5)*0.42;',
       '  vec3 col=mix(vec3(0.16,0.42,1.0),vec3(0.38,0.66,1.0),',
       '    clamp(h*0.5+0.5,0.0,1.0));',
-      '  col=mix(col,vec3(1.0,0.55,0.24),term*0.82);',
-      '  col=mix(col,vec3(0.92,0.32,0.14),ember*0.55);',
-      '  col+=vec3(1.0,0.72,0.42)*phase*term*0.30;',
+      '  col=mix(col,vec3(1.28,0.62,0.26),term*0.85);',
+      '  col=mix(col,vec3(1.12,0.36,0.15),ember*0.58);',
+      '  col+=vec3(1.05,0.66,0.36)*phase*term*0.68;',
       '  col=mix(col,vec3(0.24,0.95,0.52),',
       '    nightF*exp(-h*h*5.0)*0.30);',
       '  float a=halo*uStrength*',
       '    (0.06+day*0.55+term*0.60+ember*0.20+nightF*0.12)',
-      '    *(0.78+0.34*clamp(phase,0.0,1.2));',
+      '    *(0.74+0.44*clamp(phase,0.0,1.6));',
       '  gl_FragColor=vec4(col,a);',
       '}'].join('\n'),
     transparent:true,depthWrite:false,side:THREE.BackSide,
@@ -1134,6 +1153,11 @@ var sunMat=new THREE.ShaderMaterial({
     '  vec3 V=normalize(cameraPosition-vW);',
     '  float limb=pow(max(dot(V,normalize(vN)),0.0),0.6);',
     '  col=mix(col*vec3(0.78,0.48,0.22),col*1.55,limb);',
+    /* HDR core: on screen the disc still clips to white,
+       but the extra stops are what the bloom halos --
+       without them the sun is only just past threshold
+       and the glow never materialises */
+    '  col*=mix(1.10,2.15,pow(limb,1.5));',
     '  gl_FragColor=vec4(col,1.0);',
     '}'].join('\n')});
 var sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_R,64,44),sunMat);
@@ -1143,10 +1167,11 @@ var coronaTex=(function(){
   var c=document.createElement('canvas');c.width=c.height=256;
   var g=c.getContext('2d');
   var gr=g.createRadialGradient(128,128,0,128,128,128);
-  gr.addColorStop(0,'rgba(255,252,242,.95)');
-  gr.addColorStop(0.16,'rgba(255,240,210,.55)');
-  gr.addColorStop(0.40,'rgba(255,214,160,.16)');
-  gr.addColorStop(0.72,'rgba(255,190,128,.045)');
+  gr.addColorStop(0,'rgba(255,255,250,1)');
+  gr.addColorStop(0.07,'rgba(255,250,232,.88)');
+  gr.addColorStop(0.18,'rgba(255,240,210,.52)');
+  gr.addColorStop(0.38,'rgba(255,216,162,.20)');
+  gr.addColorStop(0.66,'rgba(255,192,130,.06)');
   gr.addColorStop(1,'rgba(255,175,105,0)');
   g.fillStyle=gr;g.fillRect(0,0,256,256);
   var t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;return t;
@@ -1161,6 +1186,12 @@ function sunSprite(scale,opacity,color){
 var sunCore=sunSprite(SUN_R*3.1,0.95,0xfffdf4);
 var corona1=sunSprite(SUN_R*6.2,0.50,0xfff0d8);
 var corona2=sunSprite(SUN_R*13,0.16,0xffdfae);
+/* colour multipliers past 1.0: the corona is a light
+   source, not a decal -- its inner stops sit well into
+   HDR so the bloom wraps the disc in a real halo */
+sunCore.material.color.setRGB(1.95,1.80,1.58);
+corona1.material.color.setRGB(1.50,1.32,1.08);
+corona2.material.color.setRGB(1.28,1.08,0.84);
 
 /* ================= moon =================
    Real 2K surface (maria, highlands, crater fields), the
@@ -1900,21 +1931,27 @@ function refreshDynamicChip(){
    the diamond-ring moment — and dies behind the disc. */
 var flareGlow=document.getElementById('flareGlow');
 var flareHalo=document.getElementById('flareHalo');
+var flareVeil=document.getElementById('flareVeil');
+var flareSpikes=document.getElementById('flareSpikes');
 var flareStreak=document.getElementById('flareStreak');
 var flareStreakV=document.getElementById('flareStreakV');
+/* shared with the bloom composite: how hard the sun is
+   currently driving the lens (0 away from it, ~1.3 at
+   the diamond-ring graze) */
+var sunGlow=0;
 var ghostEls=[].slice.call(document.querySelectorAll('.ghost'));
 var ghostCfg=[
-  {k:-0.42,size:84, col:'rgba(140,190,255,.13)'},
-  {k:-0.85,size:46, col:'rgba(255,190,130,.14)'},
-  {k:-1.35,size:132,col:'rgba(120,220,190,.07)'},
-  {k:0.45, size:34, col:'rgba(255,220,170,.13)'}
+  {k:-0.42,size:88, col:'rgba(140,190,255,.15)'},
+  {k:-0.85,size:48, col:'rgba(255,190,130,.16)'},
+  {k:-1.35,size:136,col:'rgba(120,220,190,.08)'},
+  {k:0.45, size:36, col:'rgba(255,220,170,.15)'}
 ];
 ghostEls.forEach(function(el,i){
   var s=ghostCfg[i].size;
   el.style.width=s+'px';el.style.height=s+'px';
   el.style.margin=(-s/2)+'px 0 0 '+(-s/2)+'px';
-  el.style.background='radial-gradient(circle,transparent 60%,'+
-    ghostCfg[i].col+' 74%,transparent 84%)';
+  el.style.background='radial-gradient(circle,transparent 40%,'+
+    ghostCfg[i].col+' 52%,transparent 62%)';
 });
 var _v1=new THREE.Vector3(),_v2=new THREE.Vector3(),_v3=new THREE.Vector3();
 function updateFlare(){
@@ -1924,7 +1961,9 @@ function updateFlare(){
   var sunDist=_v2.length();_v2.normalize();
   var facing=_v1.dot(_v2);
   if(facing<0.12){
+    sunGlow=0;
     flareGlow.style.opacity=flareHalo.style.opacity=
+    flareVeil.style.opacity=flareSpikes.style.opacity=
     flareStreak.style.opacity=flareStreakV.style.opacity=0;
     ghostEls.forEach(function(el){el.style.opacity=0;});
     return;
@@ -1956,29 +1995,37 @@ function updateFlare(){
   var sx=(_v1.x*0.5+0.5)*w, sy=(-_v1.y*0.5+0.5)*h;
   var offC=Math.hypot(sx-w/2,sy-h/2)/Math.max(w,h);
   var edgeFade=clamp(1.25-offC*1.15,0,1);
-  var graze=Math.exp(-Math.pow((occ-0.42)/0.34,2)); /* limb bloom */
+  var graze=Math.exp(-Math.pow((occ-0.45)/0.42,2)); /* limb bloom */
   /* from across the solar system the sun is a bright point,
      not a screen-filling flare: scale with its angular size */
   var angScale=clamp(Math.pow(150/Math.max(sunDist,60),0.62),0.16,1);
-  var base=occ*edgeFade*angScale*(clockMode?0.50:1);
-  var glowI=clamp(base*(0.55+0.85*graze),0,1);
-  var gs=(0.75+0.65*graze+0.25*occ)*(0.45+0.55*angScale);
+  /* clock mode is the sunrise stage, not a reason to
+     dim the lens -- it keeps nearly full flare */
+  var base=occ*edgeFade*angScale*(clockMode?0.88:1);
+  sunGlow=clamp(base*(0.40+graze),0,1.35);
+  var glowI=clamp(base*(0.72+1.05*graze),0,1);
+  var gs=(0.95+0.85*graze+0.30*occ)*(0.50+0.50*angScale);
   flareGlow.style.transform='translate('+sx+'px,'+sy+'px) scale('+gs+')';
-  flareGlow.style.opacity=glowI*0.95;
-  flareHalo.style.transform='translate('+sx+'px,'+sy+'px) scale('+(0.8+0.5*occ)+')';
-  flareHalo.style.opacity=base*0.42;
-  var streakI=clamp(base*(0.35+0.9*graze),0,1);
+  flareGlow.style.opacity=glowI;
+  flareVeil.style.transform='translate('+sx+'px,'+sy+'px)';
+  flareVeil.style.opacity=clamp(base*(0.34+0.62*graze),0,1);
+  flareHalo.style.transform='translate('+sx+'px,'+sy+'px) scale('+(0.9+0.6*occ)+')';
+  flareHalo.style.opacity=base*0.55;
+  flareSpikes.style.transform='translate('+sx+'px,'+sy+'px) scale('+
+    ((0.75+0.55*graze)*(0.5+0.5*angScale))+')';
+  flareSpikes.style.opacity=clamp(base*(0.30+0.75*graze),0,0.9);
+  var streakI=clamp(base*(0.50+1.10*graze),0,1);
   flareStreak.style.transform='translate('+sx+'px,'+sy+'px) scale('+
-    (0.55+0.75*streakI)+',1)';
-  flareStreak.style.opacity=streakI*0.85;
+    (0.70+0.90*streakI)+',1)';
+  flareStreak.style.opacity=streakI*0.95;
   flareStreakV.style.transform='translate('+sx+'px,'+sy+'px) scale(1,'+
-    (0.5+0.6*streakI)+')';
-  flareStreakV.style.opacity=streakI*0.5;
+    (0.55+0.70*streakI)+')';
+  flareStreakV.style.opacity=streakI*0.65;
   ghostEls.forEach(function(el,i){
     var k=ghostCfg[i].k;
     var gx=sx+(w/2-sx)*(1-k)*0.62, gy=sy+(h/2-sy)*(1-k)*0.62;
     el.style.transform='translate('+gx+'px,'+gy+'px)';
-    el.style.opacity=base*0.34;
+    el.style.opacity=base*0.38;
   });
 }
 
@@ -2757,8 +2804,8 @@ window.addEventListener('keydown',function(e){
    that cannot hold frame rate first gets a smaller bloom
    chain, then no bloom, then a lower pixel ratio -- it
    degrades, it never stutters or crashes. */
-var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.32,
-  threshold:0.88,sceneRT:null,mips:[]};
+var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.78,
+  threshold:0.68,sceneRT:null,mips:[]};
 (function initBloom(){
   try{
     var gl2=!!(renderer.capabilities&&renderer.capabilities.isWebGL2);
@@ -2803,7 +2850,7 @@ var prefilterMat=fsMaterial([
   '  float lum=max(c.r,max(c.g,c.b));',
   /* soft knee: highlights ease into the bloom instead of
      popping across a hard threshold */
-  '  float knee=uThreshold*0.16;',
+  '  float knee=uThreshold*0.34;',
   '  float soft=clamp(lum-uThreshold+knee,0.0,2.0*knee);',
   '  soft=soft*soft/(4.0*knee+0.0001);',
   '  float contrib=max(soft,lum-uThreshold)/max(lum,0.0001);',
@@ -2854,6 +2901,17 @@ var compositeMat=fsMaterial([
   'void main(){',
   '  vec3 scene=texture2D(tDiffuse,vUv).rgb;',
   '  vec3 bloom=texture2D(tBloom,vUv).rgb;',
+  /* anamorphic smear: the same halo stretched sideways,
+     the horizontal signature of a cinema lens */
+  '  vec3 streak=texture2D(tBloom,vUv+vec2(0.008,0.0)).rgb',
+  '             +texture2D(tBloom,vUv-vec2(0.008,0.0)).rgb;',
+  '  streak+=0.55*(texture2D(tBloom,vUv+vec2(0.020,0.0)).rgb',
+  '             +texture2D(tBloom,vUv-vec2(0.020,0.0)).rgb);',
+  '  streak+=0.28*(texture2D(tBloom,vUv+vec2(0.042,0.0)).rgb',
+  '             +texture2D(tBloom,vUv-vec2(0.042,0.0)).rgb);',
+  '  bloom+=streak*0.16;',
+  /* warm the halo a touch: scattered sunlight, not neon */
+  '  bloom*=vec3(1.07,0.95,0.82);',
   '  vec3 col=scene+bloom*uStrength;',
   /* gentle highlight rolloff so bloomed sun limb keeps
      its gradient instead of clipping to flat white */
@@ -2915,8 +2973,10 @@ function renderFrame(){
   fsMesh.material=compositeMat;
   compositeMat.uniforms.tDiffuse.value=BLOOM.sceneRT.texture;
   compositeMat.uniforms.tBloom.value=BLOOM.mips[0].texture;
+  /* the halo breathes with the lens: quiet away from
+     the sun, swelling as it grazes the limb */
   compositeMat.uniforms.uStrength.value=
-    BLOOM.strength*(clockMode?0.82:1);
+    BLOOM.strength*(0.70+0.78*sunGlow)*(clockMode?0.95:1);
   renderer.setRenderTarget(null);
   renderer.render(fsScene,fsCam);
 }
@@ -3076,7 +3136,7 @@ function animate(){
     ?lerp(1.12,0.86,smooth(0.72,0.985,sunFacing)):1.12;
   renderer.toneMappingExposure+=(targetExposure
     -renderer.toneMappingExposure)*Math.min(1,dt*2.2);
-  var coronaDim=clockMode?0.72:1;
+  var coronaDim=clockMode?0.88:1;
   sunCore.material.opacity=0.95*coronaDim;
   corona1.material.opacity=0.50*coronaDim;
   var pulse=1+0.02*Math.sin(elapsed*0.7);
