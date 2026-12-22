@@ -2471,12 +2471,18 @@ function updateFlare(dt){
    offsets that focus in screen space so Earth's dark
    mass spills off the lower-left frame edge while the
    subject sits in the centre-right golden zone with
-   dark negative space above. Shots run 28-52 seconds
-   with smootherstep movement curves; transitions run
-   about six seconds on an arc lift, the next shot
-   already breathing underneath the last 40 percent.
-   Nothing jump-cuts and nothing fights the hand: any
-   touch takes the camera over instantly. */
+   dark negative space above. Shots run 28-60 seconds
+   and no shot ever settles into a freeze: every
+   performance ends still moving, and the transition
+   carries that momentum into the next shot, which is
+   already running underneath the whole arc-lift blend
+   -- the cut happens on motion, like film. A sunrise
+   shot is not over at a sliver of disc: the sun rises
+   from nothing to the full disc clear of the limb and
+   on up a further gap, light fully spread, and only
+   then hands over, still rising. Nothing jump-cuts
+   and nothing fights the hand: any touch takes the
+   camera over instantly. */
 var target=new THREE.Vector3(0,0,0);
 var camUp=new THREE.Vector3(0,1,0);
 var followObj=null;      /* Object3D whose motion the camera rides */
@@ -2489,6 +2495,15 @@ var viewShotT=0;         /* seconds into the dwelling authored shot */
 var sunriseU=0;          /* current emergence, for clock-mode continuity */
 var driftT=0;            /* seconds since the micro-drift last re-anchored */
 var fly=null;
+/* tracked camera velocity, so a transition can carry
+   the outgoing shot's momentum instead of braking to
+   a freeze and accelerating again from nothing */
+var camVelPos=new THREE.Vector3(),
+    camVelTarget=new THREE.Vector3(),
+    camVelUp=new THREE.Vector3(),camVelFov=0;
+var _prevCamPos=null,_prevCamTarget=null,
+    _prevCamUp=null,_prevCamFov=0;
+var _velTmp=new THREE.Vector3();
 var _tourQ=new THREE.Quaternion(),_tourQ2=new THREE.Quaternion();
 var lastInteract=performance.now();
 var UP_Y=new THREE.Vector3(0,1,0);
@@ -2525,47 +2540,147 @@ function aspectMix(){
 function smootherstep01(t){
   t=clamp(t,0,1);return t*t*t*(t*(t*6-15)+10);
 }
-/* authored-shot progress: a whisper of linear drift
-   inside a smootherstep, so movement swells from
-   stillness and settles back into it (J-Cosmos curve) */
-function shotEase(t){
-  return 0.14*t+0.86*smootherstep01(t);
+/* authored-shot progress: a strong linear spine inside
+   a smootherstep, so the shot is already travelling
+   when it arrives and is still travelling at a third
+   of its average speed when it hands over -- the end
+   of a performance is a cut on motion, never a settle
+   into stillness (the aurora keeps its gentler 0.14
+   spine, its approved pacing untouched) */
+function shotEase(t,lin){
+  lin=lin===undefined?0.32:lin;
+  return lin*t+(1-lin)*smootherstep01(t);
+}
+/* ---- motion-carrying transitions: the outgoing shot
+   is extrapolated along its tracked velocity, decaying
+   like a camera head with mass, while the incoming
+   shot runs underneath from the first frame; a
+   smootherstep blend between the two moving paths has
+   zero weight-velocity at both ends, so the camera's
+   velocity is exactly the outgoing shot's at the cut
+   and exactly the incoming shot's on arrival -- it
+   never stops in between. ---- */
+function resetCameraVelocity(){
+  _prevCamPos=camera.position.clone();
+  _prevCamTarget=target.clone();
+  _prevCamUp=camUp.clone();
+  _prevCamFov=camera.fov;
+  camVelPos.set(0,0,0);camVelTarget.set(0,0,0);
+  camVelUp.set(0,0,0);camVelFov=0;
+}
+function updateCameraVelocity(dt){
+  if(dt<=0)return;
+  if(!_prevCamPos){resetCameraVelocity();return;}
+  var k=1-Math.exp(-dt/0.12);
+  _velTmp.copy(camera.position).sub(_prevCamPos)
+    .divideScalar(dt);
+  camVelPos.lerp(_velTmp,k);
+  _velTmp.copy(target).sub(_prevCamTarget)
+    .divideScalar(dt);
+  camVelTarget.lerp(_velTmp,k);
+  _velTmp.copy(camUp).sub(_prevCamUp).divideScalar(dt);
+  camVelUp.lerp(_velTmp,k);
+  camVelFov+=((camera.fov-_prevCamFov)/dt-camVelFov)*k;
+  _prevCamPos.copy(camera.position);
+  _prevCamTarget.copy(target);
+  _prevCamUp.copy(camUp);
+  _prevCamFov=camera.fov;
+}
+function captureMotion(){
+  return {pos:camera.position.clone(),
+    target:target.clone(),up:camUp.clone(),
+    fov:camera.fov,velPos:camVelPos.clone(),
+    velTarget:camVelTarget.clone(),
+    velUp:camVelUp.clone(),velFov:camVelFov};
+}
+function motionPath(m,tSec,tau,cap){
+  var s=tau*(1-Math.exp(-tSec/Math.max(tau,0.001)));
+  function disp(vel,cap2){
+    var d=vel.clone().multiplyScalar(s);
+    if(d.length()>cap2)d.setLength(cap2);
+    return d;
+  }
+  return {pos:m.pos.clone().add(disp(m.velPos,cap)),
+    target:m.target.clone()
+      .add(disp(m.velTarget,cap*0.8+0.2)),
+    up:m.up.clone().add(disp(m.velUp,0.6)).normalize(),
+    fov:m.fov+clamp(m.velFov*s,-6,6)};
+}
+function blendMotion(m,tSec,dur,desired,liftDir,liftAmt){
+  var e=smootherstep01(tSec/dur);
+  var chord=desired.pos.distanceTo(m.pos);
+  var from=motionPath(m,tSec,Math.max(dur*0.5,0.001),
+    chord*0.45+0.35);
+  camera.position.lerpVectors(from.pos,desired.pos,e);
+  if(liftDir&&liftAmt)
+    camera.position.addScaledVector(liftDir,
+      Math.sin(Math.PI*e)*liftAmt);
+  target.lerpVectors(from.target,desired.target,e);
+  camUp.lerpVectors(from.up,desired.up,e).normalize();
+  desiredFov=lerp(from.fov,desired.fov||houseFov(),e);
+  return e;
 }
 /* ---- the sunrise reveal, shared by every shot that
    contains a sunrise (the 日出 view, the clock-mode
    sunrise home and its aurora-dawn sibling): the sun
    starts wholly below the limb -- nothing there but
    the gathering twilight glow -- then first light,
-   the edge breaking the horizon, a slow rise to one
-   small segment of disc, and a long held gaze. The
-   shot parameter u is remapped through these beats
-   so the disc never arrives already showing, and
-   never climbs past a small segment before the
-   camera moves on or the cycle begins again from
-   nothing. Segment joins keep a whisper of linear
-   motion, so the camera never quite stops. ---- */
+   the edge breaking the horizon, and a continuous
+   rise that does not stop at a small segment: the
+   whole disc clears the limb, keeps climbing until
+   it hangs a clear gap above the horizon with its
+   light fully spread, and only then does the
+   performance end, the sun still rising into the
+   cut. The shot parameter u is remapped through
+   these beats so the disc never arrives already
+   showing. ---- */
+/* monotone cubic Hermite through beat points, with
+   harmonic-mean tangents: velocity is continuous at
+   every join and, crucially, still at full segment
+   slope at the final beat, so a performance ends in
+   motion instead of decelerating into a freeze.
+   Outside the beat range it extrapolates on the end
+   tangent, which lets a dwelling sunrise keep
+   climbing past its last authored beat. */
 function beatMap(p,segs){
-  p=clamp(p,0,1);
-  for(var i=1;i<segs.length;i++){
-    if(p<=segs[i][0]||i===segs.length-1){
-      var p0=segs[i-1][0],p1=segs[i][0];
-      var u0=segs[i-1][1],u1=segs[i][1];
-      var f=clamp((p-p0)/Math.max(p1-p0,0.0001),0,1);
-      return lerp(u0,u1,0.18*f+0.82*smootherstep01(f));
+  var n=segs.length,slopes=[],tangents=[],i;
+  for(i=0;i<n-1;i++)
+    slopes.push((segs[i+1][1]-segs[i][1])
+      /Math.max(segs[i+1][0]-segs[i][0],0.0001));
+  tangents.push(slopes[0]);
+  for(i=1;i<n-1;i++){
+    var a=slopes[i-1],b=slopes[i];
+    tangents.push(a*b<=0?0:2*a*b/(a+b));
+  }
+  tangents.push(slopes[n-2]);
+  if(p<=segs[0][0])
+    return segs[0][1]+tangents[0]*(p-segs[0][0]);
+  if(p>=segs[n-1][0])
+    return segs[n-1][1]+tangents[n-1]*(p-segs[n-1][0]);
+  for(i=1;i<n;i++){
+    if(p<=segs[i][0]){
+      var p0=segs[i-1][0],p1=segs[i][0],h=p1-p0;
+      var f=(p-p0)/h,f2=f*f,f3=f2*f;
+      return (2*f3-3*f2+1)*segs[i-1][1]
+        +(f3-2*f2+f)*h*tangents[i-1]
+        +(-2*f3+3*f2)*segs[i][1]
+        +(f3-f2)*h*tangents[i];
     }
   }
-  return segs[segs.length-1][1];
+  return segs[n-1][1];
 }
 function sunriseTimeline(p){
-  /* pre-dawn glow -> first light (u~0.12) -> edge
-     breaks -> one small segment -> gaze, ending at
-     the approved u=0.44 framing and no higher */
-  return beatMap(p,[[0,0],[0.12,0.085],[0.24,0.20],
-    [0.58,0.40],[1,0.44]]);
+  /* pre-dawn glow -> first light (u~0.12) -> half
+     disc (u~0.30) -> most of the disc (u~0.52) ->
+     full disc just clear of the limb (u~0.72) ->
+     whole sun hanging a clear gap above the horizon
+     (u=0.95), still rising at the cut */
+  return beatMap(p,[[0,0],[0.14,0.10],[0.30,0.30],
+    [0.52,0.52],[0.74,0.72],[1,0.95]]);
 }
 function auroraDawnTimeline(p){
-  return beatMap(p,[[0,0],[0.14,0.10],[0.28,0.26],
-    [0.62,0.42],[1,0.50]]);
+  return beatMap(p,[[0,0],[0.14,0.11],[0.30,0.32],
+    [0.52,0.54],[0.74,0.74],[1,0.92]]);
 }
 function inverseSunriseTimeline(u){
   var lo=0,hi=1;
@@ -2575,13 +2690,19 @@ function inverseSunriseTimeline(u){
   }
   return (lo+hi)/2;
 }
-/* dwelling in the 日出 view: 48 seconds for the reveal,
-   then the disc creeps a breath higher forever, so the
-   held gaze is alive and never loops back to darkness;
-   re-entering the view starts again from nothing */
+/* dwelling in the 日出 view: 56 seconds for the full
+   reveal -- nothing, first light, whole disc clear,
+   hanging a gap above the limb -- and then the
+   performance simply continues: the sun keeps
+   climbing into morning, its rise easing over
+   minutes but never reaching zero, the camera
+   gliding with it; it never freezes and never loops
+   back to darkness. Re-entering the view starts
+   again from nothing. */
 function sunriseDwellU(t){
-  if(t<=48)return sunriseTimeline(t/48);
-  return 0.44+0.02*(1-Math.exp(-(t-48)/100));
+  if(t<=56)return sunriseTimeline(t/56);
+  var x=t-56;
+  return 0.95+0.40*(1-Math.exp(-x/30))+0.000015*x;
 }
 /* dwelling in the 極光 view: the grazing glide along the
    oval, out and back on a slow 210-second breath,
@@ -2671,26 +2792,24 @@ function limbContact(cam,emergence){
    The camera pushes in toward the kiss, then breathes
    out as sunlight washes the curve. u in [0,1]. ---- */
 function sunriseShotPose(u,clockFraming){
-  u=clamp(u,0,1);
+  /* u may run past 1 while dwelling: the sun keeps
+     climbing into morning on the extrapolated beats */
+  u=clamp(u,0,1.45);
   var m=aspectMix(),b=earthSunBasis();
   var fov=lerp(47,36.5,m);
   var pushIn=smootherstep01((u-0.04)/0.42);
   var breatheOut=smootherstep01((u-0.58)/0.38);
   var distR=lerp(2.66,2.38,m)-lerp(0.34,0.36,m)*pushIn
     +lerp(0.14,0.16,m)*breatheOut;
-  var limbOffset;
-  if(u<0.20)limbOffset=lerp(-0.110,-0.028,
-    smootherstep01(u/0.20));
-  else if(u<0.34)limbOffset=lerp(-0.028,-0.004,
-    smootherstep01((u-0.20)/0.14));
-  else if(u<0.54){
-    var pp=(u-0.34)/0.20;
-    limbOffset=lerp(-0.004,0.022,
-      0.35*pp+0.65*smootherstep01(pp));
-  }else if(u<0.78)limbOffset=lerp(0.022,0.056,
-    smootherstep01((u-0.54)/0.24));
-  else limbOffset=lerp(0.056,0.068,
-    smootherstep01((u-0.78)/0.22));
+  /* sun-centre height above the limb tangent, in
+     radians: first touch near -0.059, half disc near
+     -0.009, full disc clear near +0.041, and the
+     performance ends near +0.066 -- the whole sun
+     hanging about half a radius above the horizon,
+     still rising on an undiminished slope */
+  var limbOffset=beatMap(u,[[0,-0.110],[0.20,-0.028],
+    [0.34,-0.004],[0.54,0.022],[0.78,0.048],
+    [1,0.072]]);
   var phiLimb=Math.asin(Math.min(0.92,1/distR));
   var sunParallax=Math.atan(distR*R*Math.sin(phiLimb)/SUN_DIST);
   var tilt=lerp(0.22,0.16,m);
@@ -2745,17 +2864,13 @@ function auroraDawnShotPose(u,clockFraming){
   var breatheOut=smootherstep01((u-0.60)/0.36);
   var distR=lerp(2.38,2.12,m)-lerp(0.28,0.26,m)*pushIn
     +lerp(0.12,0.14,m)*breatheOut;
-  var limbOffset;
-  if(u<0.26)limbOffset=lerp(-0.095,-0.022,
-    smootherstep01(u/0.26));
-  else if(u<0.52){
-    var pp=(u-0.26)/0.26;
-    limbOffset=lerp(-0.022,0.014,
-      0.35*pp+0.65*smootherstep01(pp));
-  }else if(u<0.78)limbOffset=lerp(0.014,0.048,
-    smootherstep01((u-0.52)/0.26));
-  else limbOffset=lerp(0.048,0.058,
-    smootherstep01((u-0.78)/0.22));
+  /* same sunrise law as the flagship shot: full disc
+     clear near +0.041, ending near +0.062 with the
+     whole sun a clear gap above the polar limb,
+     still rising into the cut (the aurora itself is
+     untouched -- only the sun's climb is completed) */
+  var limbOffset=beatMap(u,[[0,-0.095],[0.26,-0.022],
+    [0.52,0.014],[0.78,0.048],[1,0.070]]);
   var phiLimb=Math.asin(Math.min(0.92,1/distR));
   var sunParallax=Math.atan(distR*R*Math.sin(phiLimb)/SUN_DIST);
   var ovalTilt=lerp(0.18,0.42,smootherstep01(u));
@@ -2884,27 +2999,45 @@ function planetPose(b){
   var dist=frameDist(Math.max(b.r*4.6,b.r+3.2)*close);
   if(b.id==='saturn')dist=frameDist(39*close);
   if(b.id==='jupiter')dist=frameDist(38*close);
-  return pose(b.pos.clone().addScaledVector(dir,dist),
-    b.pos.clone(),ECL_N.clone(),b.group||null,b.r);
+  return microPose(pose(b.pos.clone()
+    .addScaledVector(dir,dist),
+    b.pos.clone(),ECL_N.clone(),b.group||null,b.r),
+    performance.now()/1000,0.35,0.008,0.3);
 }
 var VIEWS={
-  /* arrival is pre-dawn: the sun wholly below the limb,
-     the reveal still to come (reduced motion keeps the
-     composed segment, still) */
+  /* every destination is already moving when the
+     camera arrives, so arrival flows straight into
+     the dwelling shot with no freeze between: the
+     sunrise reveal and the aurora glide run on
+     viewShotT through the flight and on into the
+     dwell (arrival is pre-dawn, the sun wholly below
+     the limb, the reveal still to come; reduced
+     motion keeps the composed segment, still), and
+     the other viewpoints breathe with the micro-pose
+     sway until the dwelling drift takes over */
   sunrise:function(){
-    return sunriseShotPose(REDUCED?0.44:0,false);},
-  aurora:function(){return auroraShotPose(0.5,false);},
+    if(REDUCED)return sunriseShotPose(0.44,false);
+    return microPose(
+      sunriseShotPose(sunriseDwellU(viewShotT),false),
+      viewShotT,0.35,0.008,0.3);},
+  aurora:function(){
+    return microPose(
+      auroraShotPose(auroraDwellT(viewShotT),false),
+      viewShotT,0.5,0.01,0.35);},
   earth:function(){
     var dir=SUN_DIR.clone().multiplyScalar(0.84)
       .addScaledVector(perpUp,0.34).addScaledVector(perpSide,-0.38).normalize();
-    return pose(dir.multiplyScalar(frameDist(5.05)),
-      new THREE.Vector3(0,0,0));
+    return microPose(pose(dir.multiplyScalar(frameDist(5.05)),
+      new THREE.Vector3(0,0,0)),
+      performance.now()/1000,0.35,0.008,0.3);
   },
   moon:function(){
     var dir=moonPos.clone().normalize().multiplyScalar(0.78)
       .addScaledVector(SUN_DIR,0.48).addScaledVector(UP_Y,0.24).normalize();
-    return pose(moonPos.clone().addScaledVector(dir,frameDist(2.45)),
-      moonPos.clone(),UP_Y.clone(),moonObj,MOON_R);
+    return microPose(pose(moonPos.clone()
+      .addScaledVector(dir,frameDist(2.45)),
+      moonPos.clone(),UP_Y.clone(),moonObj,MOON_R),
+      performance.now()/1000,0.35,0.008,0.3);
   },
   solar:function(){
     var dir=ECL_E1.clone().multiplyScalar(0.52)
@@ -2912,8 +3045,10 @@ var VIEWS={
       .normalize();
     var a=window.innerWidth/Math.max(window.innerHeight,1);
     var dist=a>=1.15?1020:clamp(1020*Math.pow(1.15/Math.max(a,0.42),0.95),1020,2280);
-    return pose(sunPos.clone().addScaledVector(dir,dist),
-      sunPos.clone(),ECL_N.clone(),null,SUN_R);
+    return microPose(pose(sunPos.clone()
+      .addScaledVector(dir,dist),
+      sunPos.clone(),ECL_N.clone(),null,SUN_R),
+      performance.now()/1000,0.35,0.008,0.3);
   },
   wide:function(){
     var dir=SUN_DIR.clone().multiplyScalar(-0.86)
@@ -2925,7 +3060,9 @@ var VIEWS={
     var b=clamp((1.15-a)/0.7,0,1)*0.62;
     dir.multiplyScalar(1-b).addScaledVector(SUN_DIR,-b).normalize();
     var tgt=SUN_DIR.clone().multiplyScalar(3.0*(1-b));
-    return pose(dir.multiplyScalar(frameDist(a>=1.15?14.2:15.5)),tgt);
+    return microPose(pose(dir.multiplyScalar(
+      frameDist(a>=1.15?14.2:15.5)),tgt),
+      performance.now()/1000,0.35,0.008,0.3);
   }
 };
 var barBtns=barEl
@@ -2952,9 +3089,10 @@ function startFly(fn,durOverride){
     arc=new THREE.Vector3().crossVectors(chord,ECL_N);
   if(arc.lengthSq()<0.01)arc.set(0,1,0);
   arc.normalize().multiplyScalar(Math.min(dist*0.15,22));
-  fly={t:0,dur:durOverride
+  fly={t:0,elapsed:0,dur:durOverride
       ||clamp(2.4+Math.log10(dist+1)*1.35,2.6,6.2),
-    fn:fn,fromPos:camera.position.clone(),
+    fn:fn,fromMotion:captureMotion(),
+    fromPos:camera.position.clone(),
     fromTarget:target.clone(),fromUp:camUp.clone(),
     fromFov:camera.fov,toFov:end.fov||houseFov(),
     fromDist:Math.max(camera.position.distanceTo(target),0.001),
@@ -2969,9 +3107,11 @@ function startFly(fn,durOverride){
    its supporting light, directed the J-Cosmos way --
    authored shots with their own trajectories, focal
    points and lenses, joined by six-second arc-lift
-   transitions under which the next shot already starts
-   to breathe. The programme is weighted by affection:
-   the sunrise is home (the 52-second limb sunrise and
+   transitions that carry the outgoing shot's momentum
+   into the next, which runs underneath from the first
+   frame -- no performance ever ends in a freeze. The
+   programme is weighted by affection:
+   the sunrise is home (the 60-second limb sunrise and
    its aurora-dawn sibling together hold over half the
    clock's life), the grazing aurora is the second home
    and follows every sunrise, and the other planets are
@@ -2988,8 +3128,10 @@ function sunPose(){
   var dir=ECL_E1.clone().multiplyScalar(0.66)
     .addScaledVector(ECL_N,0.42).addScaledVector(ECL_E2,0.40)
     .normalize();
-  return pose(sunPos.clone().addScaledVector(dir,frameDist(33)),
-    sunPos.clone(),ECL_N.clone(),null,SUN_R);
+  return microPose(pose(sunPos.clone()
+    .addScaledVector(dir,frameDist(33)),
+    sunPos.clone(),ECL_N.clone(),null,SUN_R),
+    performance.now()/1000,0.35,0.008,0.3);
 }
 /* shift a pose's whole frame up so the subject sits in
    the lower half of the screen, clear of the clock */
@@ -3100,24 +3242,28 @@ function clockEntry(key,label,anchor,active,dur,trans,evaluate){
 }
 function sunriseEntry(){
   /* from nothing: twilight glow under the numerals,
-     first light, one small segment, then the held
-     gaze until the camera turns away to the aurora */
-  return clockEntry('sunrise','','earth','sunrise',52,5.5,
+     first light, the whole disc clearing the limb and
+     climbing on until it hangs a clear gap above the
+     horizon -- only then, still rising, does the
+     camera turn away to the aurora on the motion */
+  return clockEntry('sunrise','','earth','sunrise',60,5.5,
     function(t){return microPose(
       sunriseShotPose(sunriseTimeline(t),true),
-      t*52,0.35,0.008,0.3);});
+      t*60,0.35,0.008,0.3);});
 }
 function auroraEntry(){
+  /* the aurora's own pacing is approved and untouched:
+     the gentler shotEase spine, same glide, same hold */
   return clockEntry('aurora','極光','earth','earth',38,5.8,
     function(t){return microPose(
-      auroraShotPose(shotEase(t),true),
+      auroraShotPose(shotEase(t,0.14),true),
       t*38,0.4,0.01,0.35);});
 }
 function auroraDawnEntry(){
-  return clockEntry('auroraDawn','極光','earth','sunrise',52,5.8,
+  return clockEntry('auroraDawn','極光','earth','sunrise',60,5.8,
     function(t){return microPose(
       auroraDawnShotPose(auroraDawnTimeline(t),true),
-      t*52,0.35,0.008,0.3);});
+      t*60,0.35,0.008,0.3);});
 }
 function limbEntry(){
   return clockEntry('limb','地球','earth','earth',28,5.8,
@@ -3177,9 +3323,8 @@ function clockStartShot(entry,opts){
     ?opts.transDur:entry.trans;
   clockTour={entry:entry,t:opts.startT||0,
     transT:opts.instant?transDur:0,transDur:transDur,
-    fromPos:camera.position.clone(),
-    fromTarget:target.clone(),fromUp:camUp.clone(),
-    fromFov:camera.fov,seed:Math.random(),lastPose:null};
+    motion:captureMotion(),
+    seed:Math.random(),lastPose:null};
   currentView=entry.anchor==='earth'?'earth':'planet';
   clockActiveName=entry.active;
   followObj=null;fly=null;el.style.filter='';
@@ -3188,30 +3333,27 @@ function updateClockTour(dt){
   if(!clockMode||!clockTour||pointers.size>0)return;
   var tour=clockTour,entry=tour.entry;
   tour.transT+=dt;
-  if(tour.transT<tour.transDur){
-    /* the incoming shot starts breathing under the last
-       40 percent of the transition, as in J-Cosmos */
-    var u0=tour.transT/tour.transDur;
-    tour.t+=dt*Math.max(0,(u0-0.60)/0.40)*0.45;
-  }else tour.t+=dt;
+  /* the incoming shot runs at full speed underneath
+     the whole transition -- it is already travelling
+     when the blend hands the camera to it, and the
+     outgoing shot's momentum is carried through the
+     blend, so the join is a cut on motion at both
+     ends and the camera never brakes to a freeze */
+  tour.t+=dt;
   var p=clamp(tour.t/entry.dur,0,1);
   var desired=entry.evaluate(p,tour.seed);
   tour.lastPose=desired;
   if(tour.transT<tour.transDur){
-    var u=smootherstep01(tour.transT/tour.transDur);
-    var chord=desired.pos.clone().sub(tour.fromPos);
+    var chord=desired.pos.clone().sub(tour.motion.pos);
     var liftDir=new THREE.Vector3()
-      .crossVectors(chord,tour.fromUp);
+      .crossVectors(chord,tour.motion.up);
     if(liftDir.lengthSq()<0.01)
       liftDir=new THREE.Vector3().crossVectors(chord,ECL_N);
     if(liftDir.lengthSq()<0.01)liftDir.set(0,1,0);
     liftDir.normalize();
-    camera.position.lerpVectors(tour.fromPos,desired.pos,u)
-      .addScaledVector(liftDir,
-        Math.sin(u*Math.PI)*Math.min(chord.length()*0.15,22));
-    target.lerpVectors(tour.fromTarget,desired.target,u);
-    camUp.lerpVectors(tour.fromUp,desired.up,u).normalize();
-    desiredFov=lerp(tour.fromFov,desired.fov||houseFov(),u);
+    blendMotion(tour.motion,tour.transT,tour.transDur,
+      desired,liftDir,
+      Math.min(chord.length()*0.15,22));
   }else{
     camera.position.copy(desired.pos);
     target.copy(desired.target);
@@ -3311,19 +3453,25 @@ function enterClockMode(instant){
      and no settling, the glow gathering until first
      light; entering from the dwelling sunrise view is
      the same shot continuing, so it joins at the exact
-     emergence the hand left, and from anywhere else a
-     4.6-second arc-lift transition brings us home to
-     the darkness before the dawn */
-  var startT=0;
-  if(!instant&&currentView==='sunrise'&&viewPristine&&!fly)
-    startT=inverseSunriseTimeline(sunriseU)*52;
+     emergence the hand left and finishes the climb --
+     or, if that sunrise has already risen whole and
+     hung above the limb, its performance is over and
+     the programme moves on to the aurora, on the
+     motion; from anywhere else a 4.6-second arc-lift
+     transition brings us home to the darkness before
+     the dawn */
+  var startT=0,entry=sunriseEntry();
+  if(!instant&&currentView==='sunrise'&&viewPristine&&!fly){
+    if(sunriseU>=0.94)entry=auroraEntry();
+    else startT=inverseSunriseTimeline(sunriseU)*entry.dur;
+  }
   /* from out among the planets the homeward transition
      stretches with the distance, so the swoop home
      stays a glide and never a teleport */
   var gap=camera.position.length();
   var transDur=instant?0.01
     :clamp(4.6+Math.max(0,Math.log10(gap/12))*3.2,4.6,11);
-  clockStartShot(sunriseEntry(),{instant:!!instant,
+  clockStartShot(entry,{instant:!!instant,
     startT:startT,transDur:transDur});
   if(instant){
     var p=clockTour.entry.evaluate(
@@ -3332,6 +3480,7 @@ function enterClockMode(instant){
     camera.position.copy(p.pos);target.copy(p.target);
     camUp.copy(p.up);desiredFov=p.fov;camera.fov=p.fov;
     clockTour.lastPose=p;
+    resetCameraVelocity();
   }
 }
 function exitClockMode(stay){
@@ -3374,6 +3523,9 @@ function goView(name,instant){
     camUp.copy(p.up);followObj=p.followObj;followR=p.followR;fly=null;
     desiredFov=p.fov||houseFov();camera.fov=desiredFov;
     if(followObj)followObj.getWorldPosition(prevFollowPos);
+    /* already on the dwelling shot: it runs from here */
+    idleShot={view:name,t0:0,settled:true};
+    resetCameraVelocity();
     return;
   }
   /* arriving at the sunrise or the aurora is a director
@@ -4003,16 +4155,34 @@ function animate(){
   }
 
   if(fly){
-    fly.t+=Math.min(dtRaw,0.5)/fly.dur;
+    fly.elapsed+=Math.min(dtRaw,0.5);
+    fly.t=fly.elapsed/fly.dur;
     var t=Math.min(fly.t,1);
     var e=smootherstep01(t);
-    desiredFov=lerp(fly.fromFov,fly.toFov,e);
+    /* the destination performance is already running
+       under the flight: the sunrise reveal and the
+       aurora glide advance on viewShotT through the
+       journey and straight on into the dwell, so
+       arrival is a continuation, not a stop */
+    if(viewPristine&&(currentView==='sunrise'
+        ||currentView==='aurora')){
+      viewShotT=fly.elapsed;
+      if(currentView==='sunrise')
+        sunriseU=sunriseDwellU(viewShotT);
+    }
     var end=fly.fn();
     /* arc shot: target glides, direction slerps around
        it, distance rides log space with a mid-flight
        pull-back -- the camera sweeps and reveals
-       instead of beelining */
-    target.lerpVectors(fly.fromTarget,end.target,e);
+       instead of beelining. The swoop path is blended
+       in over the first 42 percent from the outgoing
+       shot's extrapolated momentum, so departure keeps
+       the previous shot's velocity instead of braking
+       to a freeze first; at arrival the swoop's own
+       easing hands over exactly the destination's
+       velocity, and the destination is already moving. */
+    var swoopTarget=fly.fromTarget.clone()
+      .lerp(end.target,e);
     var fromDir=fly.fromPos.clone().sub(fly.fromTarget).normalize();
     var toDir=end.pos.clone().sub(end.target);
     var toDist=Math.max(toDir.length(),0.001);toDir.normalize();
@@ -4021,18 +4191,39 @@ function animate(){
     var flyDir=fromDir.applyQuaternion(_tourQ2);
     var flyDist=Math.exp(lerp(Math.log(fly.fromDist),
       Math.log(toDist),e))*(1+fly.bulge*Math.sin(Math.PI*e));
-    camera.position.copy(target).addScaledVector(flyDir,flyDist);
     var arcAmt=Math.sin(Math.PI*e);
-    camera.position.addScaledVector(fly.arc,arcAmt);
-    camUp.lerpVectors(fly.fromUp,end.up,e).normalize();
+    var swoopPos=swoopTarget.clone()
+      .addScaledVector(flyDir,flyDist)
+      .addScaledVector(fly.arc,arcAmt);
+    var swoopUp=fly.fromUp.clone().lerp(end.up,e)
+      .normalize();
+    var swoopFov=lerp(fly.fromFov,end.fov||houseFov(),e);
+    var w=smootherstep01(t/0.42);
+    if(w>=1){
+      camera.position.copy(swoopPos);
+      target.copy(swoopTarget);
+      camUp.copy(swoopUp);desiredFov=swoopFov;
+    }else{
+      var from=motionPath(fly.fromMotion,fly.elapsed,
+        Math.max(fly.dur*0.5,0.001),fly.dist*0.45+0.35);
+      camera.position.lerpVectors(from.pos,swoopPos,w);
+      target.lerpVectors(from.target,swoopTarget,w);
+      camUp.lerpVectors(from.up,swoopUp,w).normalize();
+      desiredFov=lerp(from.fov,swoopFov,w);
+    }
     /* motion blur only on the long interplanetary
        swoops; nearby reframing stays clean */
     var blur=arcAmt*clamp((fly.dist-14)*0.008,0,3.0);
     el.style.filter=blur>0.25?'blur('+blur.toFixed(2)+'px)':'';
     if(t>=1){
       followObj=end.followObj;followR=end.followR;fly=null;
-      el.style.filter='';
+      el.style.filter='';driftT=0;
       if(followObj)followObj.getWorldPosition(prevFollowPos);
+      /* already on the dwelling shot, mid-performance */
+      if(viewPristine&&(currentView==='sunrise'
+          ||currentView==='aurora'))
+        idleShot={view:currentView,t0:viewShotT,
+          settled:true};
     }
   }else if(clockMode){
     updateClockTour(dt);
@@ -4043,42 +4234,43 @@ function animate(){
     if(Math.hypot(inertia.x,inertia.y)<10){
       inertia.active=false;driftT=0;}
   }else if(!REDUCED&&pointers.size===0){
-    /* dwelling is directed from the first settled frame,
-       never after a surveillance-camera pause: the
-       sunrise and aurora views run their authored shots
-       (the reveal from nothing; the oval glide), every
-       other viewpoint -- and any framing the hand has
-       taken over -- breathes with the micro-drift */
+    /* dwelling is directed from the first frame, never
+       after a surveillance-camera pause: the sunrise
+       and aurora views run their authored shots (the
+       reveal from nothing, rising whole and on into
+       morning; the oval glide), every other viewpoint
+       -- and any framing the hand has taken over --
+       breathes with the micro-drift. Arrival already
+       landed mid-performance, so the dwell simply
+       continues the same shot; only a tap that stopped
+       a flight mid-way needs a short momentum blend
+       back onto the shot, and even that never brakes
+       to a freeze. */
     if(viewPristine&&(currentView==='sunrise'
         ||currentView==='aurora')){
       viewShotT+=dt;
-      if(!idleShot||idleShot.view!==currentView)
-        idleShot={view:currentView,
-          fromPos:camera.position.clone(),
-          fromTarget:target.clone(),fromUp:camUp.clone(),
-          fromFov:camera.fov};
-      var desired;
-      if(currentView==='sunrise'){
+      if(currentView==='sunrise')
         sunriseU=sunriseDwellU(viewShotT);
-        desired=microPose(
-          sunriseShotPose(sunriseU,false),
-          viewShotT,0.35,0.008,0.3);
+      var desired=VIEWS[currentView]();
+      if(!idleShot||idleShot.view!==currentView)
+        idleShot={view:currentView,t0:viewShotT,
+          motion:captureMotion()};
+      if(idleShot.settled){
+        camera.position.copy(desired.pos);
+        target.copy(desired.target);
+        camUp.copy(desired.up);
+        desiredFov=desired.fov;
       }else{
-        desired=microPose(
-          auroraShotPose(auroraDwellT(viewShotT),false),
-          viewShotT,0.5,0.01,0.35);
+        var bt=viewShotT-idleShot.t0;
+        if(bt>=2.5){
+          idleShot.settled=true;
+          camera.position.copy(desired.pos);
+          target.copy(desired.target);
+          camUp.copy(desired.up);
+          desiredFov=desired.fov;
+        }else blendMotion(idleShot.motion,bt,2.5,
+          desired,null,0);
       }
-      /* a short blend from wherever the camera actually
-         settled (arrival pose, or a tap that stopped the
-         flight) so the shot never lurches into motion */
-      var blend=smootherstep01(viewShotT/2.5);
-      camera.position.lerpVectors(idleShot.fromPos,
-        desired.pos,blend);
-      target.lerpVectors(idleShot.fromTarget,
-        desired.target,blend);
-      camUp.lerpVectors(idleShot.fromUp,desired.up,blend)
-        .normalize();
-      desiredFov=lerp(idleShot.fromFov,desired.fov,blend);
     }else{
       applyDrift(dt);
     }
@@ -4132,6 +4324,9 @@ function animate(){
   camera.near=clamp(distT*0.006,0.02,18);
   camera.far=9800+distT*2.5;
   camera.updateProjectionMatrix();
+  /* remember how fast the camera is travelling, so
+     whatever shot comes next can inherit the motion */
+  updateCameraVelocity(dt);
   updateLabels();
   updatePassLabel(dt);
   if(SCR)driftClock();
