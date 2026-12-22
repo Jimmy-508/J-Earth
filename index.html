@@ -231,7 +231,7 @@ if(SCR){
   chipInfo=document.createElement('div');chipInfo.id='chipInfo';
   chip.appendChild(chipName);chip.appendChild(chipInfo);
   barEl=document.createElement('nav');barEl.id='bar';
-  [['sunrise','日出邊緣'],['aurora','極光'],['earth','地球'],
+  [['sunrise','日出'],['aurora','極光'],['earth','地球'],
    ['moon','月球'],['wide','全景'],['solar','太陽系'],
    ['clock','時間模式']].forEach(function(v,i){
     var b=document.createElement('button');
@@ -1085,29 +1085,36 @@ var atmoInner=new THREE.Mesh(new THREE.SphereGeometry(R*1.10,72,48),
   atmoMaterial(0.46,0.026));
 atmoInner.renderOrder=6;scene.add(atmoInner);
 
-/* ---- aurora, rebuilt as living drapery: five nested
-   closed curtains per hemisphere follow the auroral oval
-   (magnetic latitude ~62-74 deg), each with its own fold
-   harmonics, height and drift speed, plus two broad,
-   faint veils lying along the upper atmosphere so the
-   oval reads as a luminous band from above instead of
-   thin rings. The curtains stay low (tops near
-   1.06-1.09 R, the ISS band exaggerated only enough to
-   read at this scale) and translucent; nothing stands
-   like a solid wall or a sprouting spike. Brightness is
-   governed by a travelling presence field: one or two
-   emerald arcs near magnetic midnight, long dim
-   stretches and true gaps elsewhere, nothing on the day
-   side, and the curtain height itself collapses inside
-   the gaps. Domain-warped ray filaments stream upward
-   and lean with the sway; fold waves run around the
-   oval in opposing directions with the top lagging the
-   bottom, so the drapery shears like cloth. Colour is
-   the ISS spectrum kept a breath desaturated: a rose
-   whisper at the energetic lower border, emerald floor,
-   aqua body, violet-to-crimson crown dissolving before
-   the top edge. Breathing plus a ~52 s substorm surge.
-   uDetail drops the fine ray octave on weak GPUs. ---- */
+/* ---- aurora as chaos, not drapery: real aurora is a
+   turbulent plasma phenomenon -- arcs split, kink,
+   collapse and flare locally, never a tidy oval of
+   nested rings. So nothing here is periodic or evenly
+   spaced. The five curtains sit at irregular colatitudes
+   with unrelated heights, weights, speeds and warp
+   amplitudes; a low-frequency noise field, only partly
+   shared between layers, drags the whole oval out of
+   shape so layers bunch into bright knots, spread apart
+   and cross. Folds are noise, not harmonics, with the
+   top sampling an earlier moment so it trails the base.
+   A presence field decides where the arc exists at all:
+   inside its gaps the curtain height collapses to
+   nothing and the light is truly absent, so the oval
+   reads as broken arc segments, not a ring. Brightness
+   is patchy at three scales -- dark holes, bright knots,
+   fine breakup that eats the upper curtain -- and local
+   bursts flare where a separate field peaks. Ray density
+   and tilt vary along the arc: some stretches are smooth
+   diffuse glow, others finely striated, rays leaning
+   either way. Every motion is noise sampled along time
+   at unrelated rates, so the shape evolves without ever
+   repeating; surges arrive when a slow noise field
+   crests, not on a clock. What stays from the ISS look:
+   low against the atmosphere, pale grey-green, bright
+   lower border wandering in height, violet-to-crimson
+   crown dissolving before the top. Two faint veils lie
+   along the upper atmosphere so the band still reads
+   from above. uDetail drops the finest ray octave on
+   weak GPUs. ---- */
 /* geomagnetic pole, offset from the rotation pole */
 var MAG_POLE=new THREE.Vector3(0,1,0).applyQuaternion(
   new THREE.Quaternion().setFromEuler(
@@ -1115,16 +1122,19 @@ var MAG_POLE=new THREE.Vector3(0,1,0).applyQuaternion(
 function auroraGeometry(){
   /* h>0: vertical curtain of that height (in R);
      h<0: horizontal veil at altitude 1+|h|, spanning
-     colatitude across its rows. w<0 marks a veil. */
+     colatitude across its rows. w<0 marks a veil.
+     warp: how hard the oval-distortion field drags this
+     layer -- unequal warps are what make layers bunch,
+     split and cross instead of nesting. */
   var curtains=[
-    {colat:0.285,h:0.060,w:0.42,seed:1.13,speed:0.82},
-    {colat:0.325,h:0.082,w:0.78,seed:2.71,speed:1.05},
-    {colat:0.365,h:0.073,w:1.00,seed:4.39,speed:0.94},
-    {colat:0.405,h:0.064,w:0.72,seed:6.17,speed:1.18},
-    {colat:0.445,h:0.050,w:0.45,seed:8.53,speed:0.74},
-    {colat:0.370,h:-0.021,w:-0.07,seed:5.31,speed:0.62},
-    {colat:0.380,h:-0.043,w:-0.045,seed:9.17,speed:0.55}];
-  var COLS=288,ROWS=18;
+    {colat:0.262,h:0.047,w:0.52,seed:1.13,speed:0.83,warp:1.18},
+    {colat:0.318,h:0.066,w:0.94,seed:2.71,speed:1.07,warp:0.71},
+    {colat:0.371,h:0.056,w:1.00,seed:4.39,speed:0.91,warp:1.34},
+    {colat:0.419,h:0.072,w:0.64,seed:6.17,speed:1.19,warp:0.57},
+    {colat:0.486,h:0.040,w:0.37,seed:8.53,speed:0.72,warp:1.49},
+    {colat:0.352,h:-0.019,w:-0.062,seed:5.31,speed:0.63,warp:1.22},
+    {colat:0.404,h:-0.037,w:-0.041,seed:9.17,speed:0.54,warp:0.86}];
+  var COLS=192,ROWS=14;
   var pos=[],dir=[],tan=[],lon=[],data=[],misc=[],idx=[],base=0;
   [1,-1].forEach(function(hemi){
     var pole=MAG_POLE.clone().multiplyScalar(hemi);
@@ -1154,7 +1164,7 @@ function auroraGeometry(){
           tan.push(tg.x,tg.y,tg.z);
           lon.push(lg.x,lg.y,lg.z);
           data.push(u,v,cu.seed+(hemi<0?7.3:0),hemi);
-          misc.push(cu.h,cu.w,cu.speed);
+          misc.push(cu.h,cu.w,cu.speed,cu.warp);
         }
       }
       for(var jj=0;jj<ROWS;jj++)for(var ii=0;ii<COLS;ii++){
@@ -1170,7 +1180,7 @@ function auroraGeometry(){
   geo.setAttribute('aTan',new THREE.Float32BufferAttribute(tan,3));
   geo.setAttribute('aLon',new THREE.Float32BufferAttribute(lon,3));
   geo.setAttribute('aData',new THREE.Float32BufferAttribute(data,4));
-  geo.setAttribute('aMisc',new THREE.Float32BufferAttribute(misc,3));
+  geo.setAttribute('aMisc',new THREE.Float32BufferAttribute(misc,4));
   geo.setIndex(idx);
   return geo;
 }
@@ -1180,28 +1190,53 @@ var auroraMat=new THREE.ShaderMaterial({
     uMagPole:{value:MAG_POLE},uRadius:{value:R}},
   vertexShader:[
     'attribute vec3 aDir;attribute vec3 aTan;attribute vec3 aLon;',
-    'attribute vec4 aData;attribute vec3 aMisc;',
+    'attribute vec4 aData;attribute vec4 aMisc;',
     'uniform float uTime;uniform vec3 uSunDir;',
     'uniform vec3 uMagPole;uniform float uRadius;',
     NOISE_GLSL,
     'varying float vU;varying float vV;varying float vSeed;',
     'varying float vHemi;varying float vWeight;varying float vSpeed;',
     'varying float vNight;varying float vMidnight;',
-    'varying float vSubstorm;',
+    'varying float vPresence;varying float vBurst;',
+    'varying float vSurge;',
     'varying vec3 vNormalW;varying vec3 vWorldPos;',
+    /* oval distortion: one slow field, only partly shared
+       between layers (seed enters weakly), so the oval
+       deforms as a whole while layers still drift apart */
+    'float ovalWarpAt(vec2 circ,float seed,float hemi,',
+    '    float speed,float t){',
+    '  float w=fbm3(vec3(circ*1.08,',
+    '    hemi*2.7+seed*0.16+t*0.0049));',
+    '  float w2=noise3(vec3(circ*2.35,',
+    '    seed*0.83-t*0.0081*speed));',
+    '  return clamp((w-0.5)*2.2,-1.25,1.25)*0.068',
+    '    +(w2-0.5)*0.046;}',
+    /* folds: two noise scales, top sampling an earlier
+       moment so the drapery shears and trails */
+    'float foldAt(vec2 circ,float v,float seed,float speed,',
+    '    float t,float surge,float veil){',
+    '  float lagT=v*(2.6+1.8*speed);',
+    '  float f=fbm3(vec3(circ*2.15,',
+    '    seed+(t-lagT)*0.026*speed));',
+    '  float f2=noise3(vec3(circ*4.7,',
+    '    seed*1.37-(t-lagT*0.7)*0.037*speed));',
+    '  return ((f-0.5)*0.115+(f2-0.5)*0.036)',
+    '    *(0.42+0.88*v)*(1.0+0.55*surge)*(1.0-0.5*veil);}',
     'void main(){',
     '  float u=aData.x;float v=aData.y;',
     '  float seed=aData.z;float hemi=aData.w;',
-    '  float speed=aMisc.z;',
+    '  float speed=aMisc.z;float warpAmp=aMisc.w;',
     '  float veil=step(aMisc.x,0.0);',
-    '  float t=uTime;float ts=t*speed;',
+    '  float t=uTime;',
+    '  vec2 circ=vec2(cos(u),sin(u));',
     '  vU=u;vV=v;vSeed=seed;vHemi=hemi;',
     '  vWeight=aMisc.y;vSpeed=speed;',
-    /* substorm surge every ~52 s, hemispheres offset */
-    '  float subPhase=fract((t+(hemi>0.0?0.0:17.0))/52.0);',
-    '  float substorm=smoothstep(0.02,0.20,subPhase)',
-    '    *(1.0-smoothstep(0.34,0.58,subPhase));',
-    '  vSubstorm=substorm;',
+    /* surge: a slow noise crest, never a period -- most
+       of the time nothing, sometimes a long brightening */
+    '  float surgeN=noise3(vec3(t*0.0073+seed*0.37,',
+    '    hemi*4.1+seed*0.19,seed*0.53));',
+    '  float surge=pow(smoothstep(0.56,0.90,surgeN),1.6);',
+    '  vSurge=surge;',
     /* magnetic local time from world orientation */
     '  vec3 wDir=normalize(mat3(modelMatrix)*aDir);',
     '  vec3 poleW=normalize(mat3(modelMatrix)*uMagPole)*hemi;',
@@ -1212,52 +1247,48 @@ var auroraMat=new THREE.ShaderMaterial({
     '  float midnight=dot(dH/max(length(dH),0.001),',
     '    aH/max(length(aH),0.001));',
     '  vMidnight=midnight;',
-    /* the dance: integer-harmonic fold waves run around
-       the oval in opposing directions at each layer's
-       own speed; the top lags the bottom and swings
-       wider, so the curtain shears like cloth instead
-       of turning rigidly. Organic fold noise drifts
-       through on top, swelling with the substorm. */
-    '  float lag=v*(1.15+0.75*speed);',
-    '  float ph=seed*1.7+hemi*2.1;',
-    '  float wave=sin(u*3.0-ts*0.34+ph-lag)*0.017',
-    '    +sin(u*5.0+ts*0.23+ph*1.7-lag*1.35)*0.011',
-    '    +sin(u*8.0-ts*0.46+ph*0.6-lag*0.8)*0.006',
-    '    +sin(u*13.0+ts*0.62+ph*2.3-lag*1.7)*0.003;',
-    '  float foldN=noise3(vec3(cos(u)*2.6,sin(u)*2.6,',
-    '    seed+t*0.055*speed))-0.5;',
-    '  wave+=foldN*0.030*(0.7+0.6*substorm);',
-    '  wave*=(0.55+0.75*v)*(1.0-0.55*veil);',
-    /* fold slope tilts the normal, so folds catch the
-       edge-on brightening in the fragment shader */
-    '  float dwave=(cos(u*3.0-ts*0.34+ph-lag)*0.051',
-    '    +cos(u*5.0+ts*0.23+ph*1.7-lag*1.35)*0.055',
-    '    +cos(u*8.0-ts*0.46+ph*0.6-lag*0.8)*0.048',
-    '    +cos(u*13.0+ts*0.62+ph*2.3-lag*1.7)*0.039)',
-    '    *(0.55+0.75*v);',
-    /* oval swells equatorward toward midnight, and
-       expands while a substorm surge lasts; veils
-       spread across colatitude instead of rising */
-    '  float dColat=wave+midnight*0.028+substorm*0.024',
-    '    +veil*(v-0.5)*0.34;',
-    /* top edge reaches uneven heights along the curtain
-       and collapses inside the dim gaps, so no spikes
-       stand where the light is absent */
-    '  float segN=fbm3(vec3(cos(u)*1.55,sin(u)*1.55,',
-    '    seed*0.7+t*0.024*speed));',
-    '  float seg=pow(smoothstep(0.24,0.78,segN),1.2);',
-    '  float hVar=(0.34+0.92*seg)',
-    '    *(0.80+0.36*noise3(vec3(cos(u)*3.4,',
-    '    sin(u)*3.4,seed*1.3-t*0.026*speed)));',
-    '  hVar*=1.0+0.16*substorm;',
+    /* presence: where the arc exists at all. Two scales
+       so segment ends are ragged, not smooth blobs. */
+    '  float segN=noise3(vec3(circ*1.32,',
+    '    seed*0.71+t*0.0105*speed));',
+    '  float segN2=noise3(vec3(circ*2.9,',
+    '    seed*1.93-t*0.0147*speed));',
+    '  float presence=pow(smoothstep(0.30,0.70,',
+    '    segN*0.65+segN2*0.35),1.55);',
+    '  vPresence=presence;',
+    /* local bursts: rare bright knots that also throw
+       the curtain higher, fed by presence and surge */
+    '  float burstN=noise3(vec3(circ*2.45,',
+    '    seed*2.31-t*0.0163*speed));',
+    '  float burst=pow(smoothstep(0.60,0.93,burstN),2.0)',
+    '    *(0.30+0.70*presence+0.55*surge);',
+    '  vBurst=burst;',
+    '  float warp=ovalWarpAt(circ,seed,hemi,speed,t)*warpAmp;',
+    '  float fold=foldAt(circ,v,seed,speed,t,surge,veil);',
+    /* normal tilt follows fold displacement, so folds
+       catch the edge-on brightening in the fragment */
+    '  float dwave=fold*2.4;',
+    '  float dColat=warp+fold+midnight*0.022+surge*0.030',
+    '    +veil*(v-0.5)*0.36;',
+    /* height: collapsed to nothing inside the gaps,
+       uneven along the arc, spiking only in bursts */
+    '  float hN=noise3(vec3(circ*3.05,',
+    '    seed*1.29-t*0.019*speed));',
+    '  float hN2=noise3(vec3(circ*6.3,',
+    '    seed*2.17+t*0.027*speed));',
+    '  float hVar=(0.04+1.35*pow(presence,0.75))',
+    '    *(0.42+1.05*hN)*(0.72+0.55*hN2);',
+    '  hVar+=burst*0.85+surge*0.22*presence;',
+    '  hVar=min(hVar,2.1);',
     '  float alt=mix(1.010+v*aMisc.x*hVar,',
-    '    1.0+abs(aMisc.x)+0.006*sin(u*3.0+ts*0.3+ph),veil);',
+    '    1.0+abs(aMisc.x)+warp*0.10,veil);',
     '  vec3 p=aDir*(uRadius*alt)',
     '    +aTan*(dColat*uRadius*alt);',
-    /* longitudinal sway, top trailing behind */
-    '  p+=aLon*((sin(u*4.0+ts*0.28+ph-lag*1.2)*0.0075',
-    '    +sin(u*9.0-ts*0.40+ph*0.8)*0.003)*v*uRadius);',
-    '  vec3 n=normalize(mix(aTan-aLon*dwave*1.15,aDir,veil));',
+    /* longitudinal drift, top trailing */
+    '  float swayN=noise3(vec3(circ*3.6,',
+    '    seed*0.97+(t-v*2.2)*0.021*speed));',
+    '  p+=aLon*((swayN-0.5)*0.017*v*uRadius);',
+    '  vec3 n=normalize(mix(aTan-aLon*dwave,aDir,veil));',
     '  vNormalW=normalize(mat3(modelMatrix)*n);',
     '  vec4 w=modelMatrix*vec4(p,1.0);',
     '  vWorldPos=w.xyz;',
@@ -1269,67 +1300,98 @@ var auroraMat=new THREE.ShaderMaterial({
     'varying float vU;varying float vV;varying float vSeed;',
     'varying float vHemi;varying float vWeight;varying float vSpeed;',
     'varying float vNight;varying float vMidnight;',
-    'varying float vSubstorm;',
+    'varying float vPresence;varying float vBurst;',
+    'varying float vSurge;',
     'varying vec3 vNormalW;varying vec3 vWorldPos;',
     NOISE_GLSL,
     'void main(){',
     '  float u=vU;float v=vV;float t=uTime;',
+    '  vec2 circ=vec2(cos(u),sin(u));',
     '  float veil=step(vWeight,0.0);',
     '  float weight=abs(vWeight);',
-    /* presence field: bright arcs and dim gaps travel
-       slowly along the oval; never a uniform ring */
-    '  float swellA=fbm3(vec3(cos(u)*1.55,sin(u)*1.55,',
-    '    vSeed*0.7+t*0.024*vSpeed));',
-    '  float swellB=noise3(vec3(cos(u)*3.1,sin(u)*3.1,',
-    '    vSeed*1.9-t*0.017*vSpeed));',
-    '  float swell=swellA*0.66+swellB*0.34;',
-    '  float presence=pow(smoothstep(0.27,0.78,swell),1.3);',
-    '  float arcPatch=0.03+1.35*presence;',
-    '  float patch2=noise3(vec3(cos(u)*4.6,sin(u)*4.6,',
-    '    vSeed*2.6+t*0.013*vSpeed));',
-    '  arcPatch*=0.50+0.75*smoothstep(0.22,0.82,patch2);',
-    '  arcPatch*=mix(1.0,0.25+0.75*presence,veil);',
-    /* ray filaments: domain-warped noise stretched along
-       the height, leaning as the curtain sways,
-       brightness streaming upward through the rays */
-    '  float lean=u+v*0.09*sin(t*0.22*vSpeed+u*2.0+vHemi)',
-    '    +v*0.04+(swellA-0.5)*0.22;',
-    '  float rayN=noise3(vec3(cos(lean)*18.0,',
-    '    sin(lean)*18.0,vSeed+v*0.55-t*0.055*vSpeed));',
-    '  float rays=0.30+1.02*pow(rayN,1.8);',
+    /* patchiness at three scales: dark holes eaten into
+       the arc, bright knots, fine breakup that grows
+       with height so the upper curtain frays apart */
+    '  float holeN=noise3(vec3(circ*4.4,',
+    '    vSeed*2.63+t*0.016*vSpeed));',
+    '  float holes=mix(0.14,1.0,smoothstep(0.28,0.60,holeN));',
+    '  float knotN=noise3(vec3(circ*3.7,',
+    '    vSeed*3.11-t*0.020*vSpeed));',
+    '  float knots=pow(smoothstep(0.55,0.95,knotN),2.0)*1.7;',
+    '  float breakN=noise3(vec3(circ*6.8,',
+    '    v*1.6+vSeed*1.71-t*0.024*vSpeed));',
+    '  float breakup=mix(1.0,',
+    '    mix(0.16,1.0,smoothstep(0.32,0.58,breakN)),',
+    '    smoothstep(0.12,0.75,v));',
+    '  float arcPatch=(pow(vPresence,1.25)*1.90',
+    '    +vBurst*1.25+knots*(0.25+0.75*vPresence))',
+    '    *holes*breakup;',
+    '  arcPatch*=mix(1.0,0.35+0.65*vPresence,veil);',
+    /* rays: density and tilt wander along the arc, so
+       smooth diffuse stretches alternate with finely
+       striated ones and rays lean either way; the lean
+       coordinate itself is warped, stretching and
+       compressing ray spacing irregularly */
+    '  float densN=noise3(vec3(circ*2.6,',
+    '    vSeed*4.03+t*0.012*vSpeed));',
+    '  float tiltN=noise3(vec3(circ*1.9,',
+    '    vSeed*0.61-t*0.009*vSpeed));',
+    '  float lean=u+v*(tiltN-0.5)*0.55+(holeN-0.5)*0.38;',
+    '  vec2 lc=vec2(cos(lean),sin(lean));',
+    '  float rayA=noise3(vec3(lc*13.0,',
+    '    vSeed+v*0.5-t*0.052*vSpeed));',
+    '  float rayB=noise3(vec3(lc*29.0,',
+    '    vSeed*1.73+v*0.85+t*0.038*vSpeed));',
+    '  float rayMix=smoothstep(0.38,0.68,densN);',
+    '  float rays=mix(0.55+0.78*pow(rayA,1.7),',
+    '    0.34+1.28*pow(rayB,2.0),rayMix);',
     '  if(uDetail>0.8){',
-    '    float rayF=noise3(vec3(cos(lean)*34.0,',
-    '      sin(lean)*34.0,vSeed*1.7+v*0.9+t*0.040*vSpeed));',
-    '    rays+=0.28*pow(rayF,2.2);}',
-    '  rays*=0.92+0.14*sin(v*6.0-t*0.8*vSpeed+u*3.0+vSeed);',
-    '  rays=mix(rays,0.72+0.28*rays,veil);',
-    /* bright lower border, body decaying upward, crown
-       dissolving well before the top edge; veils fade
-       at both colatitude edges */
-    '  float lowerFloor=exp(-pow((v-0.10)/0.13,2.0))*0.55;',
-    '  float bodyFade=smoothstep(0.0,0.10,v)',
-    '    *(exp(-v*1.35)*0.85+pow(max(0.0,1.0-v),2.8)*0.42);',
+    '    float rayC=noise3(vec3(lc*47.0,',
+    '      vSeed*2.9+v*1.2-t*0.060*vSpeed));',
+    '    rays+=0.22*pow(rayC,2.4)*rayMix;}',
+    '  rays*=0.30+1.05*smoothstep(0.28,0.72,densN);',
+    /* brightness streaming upward, speed varying by patch */
+    '  float streamN=noise3(vec3(circ*5.5,',
+    '    v*2.2-t*(0.10+0.11*densN)*vSpeed+vSeed));',
+    '  rays*=0.82+0.38*streamN;',
+    '  rays=mix(rays,0.70+0.30*rays,veil);',
+    /* bright lower border wandering in height, body
+       decay rate varying along the arc, crown dissolving
+       well before the top edge; veils fade at both
+       colatitude edges */
+    '  float floorN=noise3(vec3(circ*2.8,',
+    '    vSeed*1.47+t*0.013*vSpeed));',
+    '  float floorV=0.05+0.11*floorN;',
+    '  float lowerFloor=exp(-pow((v-floorV)/0.11,2.0))*0.60;',
+    '  float decay=0.95+1.5*noise3(vec3(circ*3.3,',
+    '    vSeed*2.03-t*0.011*vSpeed));',
+    '  float bodyFade=smoothstep(0.0,0.09,v)',
+    '    *(exp(-v*decay)*0.85+pow(max(0.0,1.0-v),2.8)*0.40);',
     '  float profile=(bodyFade+lowerFloor)',
-    '    *smoothstep(1.0,0.55,v);',
-    '  profile=mix(profile,pow(sin(3.14159*v),2.2)*0.38,veil);',
+    '    *smoothstep(1.0,0.50,v);',
+    '  profile=mix(profile,pow(sin(3.14159*v),2.2)*0.36,veil);',
     /* ISS spectrum, a breath desaturated so it glows
        rather than neon: rose whisper at the energetic
-       floor, emerald, aqua, violet-to-crimson crown */
-    '  float energy=smoothstep(0.52,0.86,swell);',
+       floor, pale grey-green body, violet-to-crimson
+       crown whose onset height wanders along the arc */
+    '  float energy=clamp(vBurst*0.8+vSurge*0.55',
+    '    +vPresence*0.35,0.0,1.0);',
     '  vec3 col=mix(vec3(0.22,0.72,0.46),',
     '    vec3(0.24,0.62,0.66),smoothstep(0.18,0.52,v));',
     '  vec3 crown=mix(vec3(0.47,0.32,0.70),',
-    '    vec3(0.72,0.31,0.39),energy*0.65+0.30*vSubstorm);',
-    '  col=mix(col,crown,smoothstep(0.42,0.86,v)',
-    '    *(0.35+0.65*energy));',
+    '    vec3(0.72,0.31,0.39),energy*0.65+0.30*vSurge);',
+    '  col=mix(col,crown,',
+    '    smoothstep(0.36+0.22*floorN,0.88,v)',
+    '    *(0.30+0.70*energy));',
     '  col=mix(col,vec3(0.74,0.34,0.48),',
     '    smoothstep(0.16,0.0,v)*energy*0.42);',
     '  col=mix(col,vec3(0.42,0.62,0.52),0.22);',
     '  col=mix(col,vec3(0.30,0.66,0.58),veil*0.45);',
-    /* night side only, brightest toward midnight */
+    /* night side only, brightest toward midnight, but a
+       local burst can flare away from midnight */
     '  float nightVis=1.0-smoothstep(-0.22,0.20,vNight);',
-    '  float midnightBoost=0.16+1.08*pow(',
-    '    smoothstep(-0.90,0.95,vMidnight),1.7);',
+    '  float midnightBoost=0.22+0.95*pow(',
+    '    smoothstep(-0.95,0.95,vMidnight),1.6)+vBurst*0.35;',
     /* looking along the curtain crosses more glowing
        air: edge-on folds and the far limb burn brighter,
        feathered at the exact crease so no wire edge */
@@ -1338,13 +1400,10 @@ var auroraMat=new THREE.ShaderMaterial({
     '  float volume=mix(1.45,0.82,pow(facing,0.60));',
     '  volume*=mix(0.34,1.0,smoothstep(0.015,0.20,facing));',
     '  volume=mix(volume,0.85+0.30*facing,veil);',
-    /* breathing, a crest travelling along the curtain,
-       substorm bloom */
-    '  float breath=0.90+0.10*sin(t*0.36',
-    '    +1.6*sin(t*0.11)+vHemi*1.3);',
-    '  float sweep=0.86+0.26*(0.5+0.5*sin(u*2.0-t*0.26',
-    '    +swell*5.0+vSeed));',
-    '  float dance=breath*sweep*(1.0+0.50*vSubstorm);',
+    /* aperiodic breathing from noise, surge bloom */
+    '  float danceN=noise3(vec3(t*0.045+vSeed*0.83,',
+    '    vHemi*2.9,vSeed));',
+    '  float dance=(0.82+0.38*danceN)*(1.0+0.55*vSurge);',
     '  float glow=profile*arcPatch*rays*nightVis',
     '    *midnightBoost*volume*weight*uIntensity',
     '    *dance*1.55;',
@@ -2400,7 +2459,7 @@ function updateFlare(dt){
 /* ================= camera & views =================
    Orbit around a target point: one-finger drag rotates,
    pinch zooms, two-finger drag pans, wheel zooms,
-   double-tap returns to the sunrise edge. The camera
+   double-tap returns to the sunrise. The camera
    language follows the J-Cosmos cinematic director:
    every hero shot is an authored trajectory, never a
    centred planet on a turntable. The camera flies low
@@ -2424,8 +2483,11 @@ var followObj=null;      /* Object3D whose motion the camera rides */
 var followR=R;           /* radius of the body being viewed */
 var prevFollowPos=new THREE.Vector3();
 var currentView='sunrise';
-var viewPristine=true;   /* untouched composed shot: idle may direct it */
+var viewPristine=true;   /* untouched composed shot: the director holds it */
 var idleShot=null;
+var viewShotT=0;         /* seconds into the dwelling authored shot */
+var sunriseU=0;          /* current emergence, for clock-mode continuity */
+var driftT=0;            /* seconds since the micro-drift last re-anchored */
 var fly=null;
 var _tourQ=new THREE.Quaternion(),_tourQ2=new THREE.Quaternion();
 var lastInteract=performance.now();
@@ -2468,6 +2530,87 @@ function smootherstep01(t){
    stillness and settles back into it (J-Cosmos curve) */
 function shotEase(t){
   return 0.14*t+0.86*smootherstep01(t);
+}
+/* ---- the sunrise reveal, shared by every shot that
+   contains a sunrise (the 日出 view, the clock-mode
+   sunrise home and its aurora-dawn sibling): the sun
+   starts wholly below the limb -- nothing there but
+   the gathering twilight glow -- then first light,
+   the edge breaking the horizon, a slow rise to one
+   small segment of disc, and a long held gaze. The
+   shot parameter u is remapped through these beats
+   so the disc never arrives already showing, and
+   never climbs past a small segment before the
+   camera moves on or the cycle begins again from
+   nothing. Segment joins keep a whisper of linear
+   motion, so the camera never quite stops. ---- */
+function beatMap(p,segs){
+  p=clamp(p,0,1);
+  for(var i=1;i<segs.length;i++){
+    if(p<=segs[i][0]||i===segs.length-1){
+      var p0=segs[i-1][0],p1=segs[i][0];
+      var u0=segs[i-1][1],u1=segs[i][1];
+      var f=clamp((p-p0)/Math.max(p1-p0,0.0001),0,1);
+      return lerp(u0,u1,0.18*f+0.82*smootherstep01(f));
+    }
+  }
+  return segs[segs.length-1][1];
+}
+function sunriseTimeline(p){
+  /* pre-dawn glow -> first light (u~0.12) -> edge
+     breaks -> one small segment -> gaze, ending at
+     the approved u=0.44 framing and no higher */
+  return beatMap(p,[[0,0],[0.12,0.085],[0.24,0.20],
+    [0.58,0.40],[1,0.44]]);
+}
+function auroraDawnTimeline(p){
+  return beatMap(p,[[0,0],[0.14,0.10],[0.28,0.26],
+    [0.62,0.42],[1,0.50]]);
+}
+function inverseSunriseTimeline(u){
+  var lo=0,hi=1;
+  for(var i=0;i<24;i++){
+    var mid=(lo+hi)/2;
+    if(sunriseTimeline(mid)<u)lo=mid;else hi=mid;
+  }
+  return (lo+hi)/2;
+}
+/* dwelling in the 日出 view: 48 seconds for the reveal,
+   then the disc creeps a breath higher forever, so the
+   held gaze is alive and never loops back to darkness;
+   re-entering the view starts again from nothing */
+function sunriseDwellU(t){
+  if(t<=48)return sunriseTimeline(t/48);
+  return 0.44+0.02*(1-Math.exp(-(t-48)/100));
+}
+/* dwelling in the 極光 view: the grazing glide along the
+   oval, out and back on a slow 210-second breath,
+   starting from the composed middle framing */
+function auroraDwellT(t){
+  return 0.5+0.5*Math.sin(2*Math.PI*t/210);
+}
+/* a whisper of handheld cinema laid over an authored
+   pose: sub-degree arc and elevation sway, a dolly
+   breath, a hint of roll, all on incommensurate
+   periods so the frame is never mechanically still
+   and never repeats -- restrained enough not to
+   disturb the composition or the sun's emergence */
+function microPose(p,tSec,arcDeg,dollyAmp,rollDeg){
+  var off=p.pos.clone().sub(p.target);
+  var right=new THREE.Vector3().crossVectors(p.up,off);
+  if(right.lengthSq()<1e-8)right.set(1,0,0);
+  right.normalize();
+  off.applyAxisAngle(p.up,
+    arcDeg*DEG*Math.sin(2*Math.PI*tSec/97+0.7));
+  off.applyAxisAngle(right,
+    arcDeg*0.45*DEG*Math.sin(2*Math.PI*tSec/71+2.1));
+  off.multiplyScalar(1+dollyAmp*
+    Math.sin(2*Math.PI*tSec/127+4.0));
+  p.pos.copy(p.target).add(off);
+  var viewDir=p.target.clone().sub(p.pos).normalize();
+  p.up.applyAxisAngle(viewDir,
+    rollDeg*DEG*Math.sin(2*Math.PI*tSec/113+2.6)).normalize();
+  return p;
 }
 /* screen-space composition: aim past the focal point by
    fractions of the frame, so the focus lands off-centre
@@ -2519,7 +2662,7 @@ function limbContact(cam,emergence){
   return {limbPoint:limbPoint,limbOutward:limbOutward,
     sunAtLimb:sunAtLimb,focus:focus};
 }
-/* ---- the sunrise edge, J-Cosmos staging: low orbit
+/* ---- the sunrise, J-Cosmos staging: low orbit
    about 2.3-2.7 R out, Earth's night mass spilling off
    the lower-left, the sun emerging over the upper-right
    shoulder at the tangent contact. Five dawn beats:
@@ -2745,7 +2888,11 @@ function planetPose(b){
     b.pos.clone(),ECL_N.clone(),b.group||null,b.r);
 }
 var VIEWS={
-  sunrise:function(){return sunriseShotPose(0.44,false);},
+  /* arrival is pre-dawn: the sun wholly below the limb,
+     the reveal still to come (reduced motion keeps the
+     composed segment, still) */
+  sunrise:function(){
+    return sunriseShotPose(REDUCED?0.44:0,false);},
   aurora:function(){return auroraShotPose(0.5,false);},
   earth:function(){
     var dir=SUN_DIR.clone().multiplyScalar(0.84)
@@ -2952,16 +3099,25 @@ function clockEntry(key,label,anchor,active,dur,trans,evaluate){
     dur:dur,trans:trans,evaluate:evaluate};
 }
 function sunriseEntry(){
+  /* from nothing: twilight glow under the numerals,
+     first light, one small segment, then the held
+     gaze until the camera turns away to the aurora */
   return clockEntry('sunrise','','earth','sunrise',52,5.5,
-    function(t){return sunriseShotPose(t,true);});
+    function(t){return microPose(
+      sunriseShotPose(sunriseTimeline(t),true),
+      t*52,0.35,0.008,0.3);});
 }
 function auroraEntry(){
   return clockEntry('aurora','極光','earth','earth',38,5.8,
-    function(t){return auroraShotPose(shotEase(t),true);});
+    function(t){return microPose(
+      auroraShotPose(shotEase(t),true),
+      t*38,0.4,0.01,0.35);});
 }
 function auroraDawnEntry(){
   return clockEntry('auroraDawn','極光','earth','sunrise',52,5.8,
-    function(t){return auroraDawnShotPose(t,true);});
+    function(t){return microPose(
+      auroraDawnShotPose(auroraDawnTimeline(t),true),
+      t*52,0.35,0.008,0.3);});
 }
 function limbEntry(){
   return clockEntry('limb','地球','earth','earth',28,5.8,
@@ -3149,13 +3305,18 @@ function enterClockMode(instant){
   document.body.classList.add('clock-mode');
   setActive('clock');
   hideChip();wakeUI();updateClock();
-  /* home first, always the sunrise: screensaver startup
-     opens already inside it, dawn gathering under the
-     numerals, no glide and no settling; entering from
-     the sunrise view joins the shot at the amber-arc
-     beat so the sun never vanishes, from anywhere else
-     a 4.6-second arc-lift transition brings us home */
-  var startT=instant?9.4:(currentView==='sunrise'?15.6:0);
+  /* home first, always the sunrise, and always from
+     nothing: screensaver startup opens already framed
+     on the pre-dawn limb under the numerals, no glide
+     and no settling, the glow gathering until first
+     light; entering from the dwelling sunrise view is
+     the same shot continuing, so it joins at the exact
+     emergence the hand left, and from anywhere else a
+     4.6-second arc-lift transition brings us home to
+     the darkness before the dawn */
+  var startT=0;
+  if(!instant&&currentView==='sunrise'&&viewPristine&&!fly)
+    startT=inverseSunriseTimeline(sunriseU)*52;
   /* from out among the planets the homeward transition
      stretches with the distance, so the swoop home
      stays a glide and never a teleport */
@@ -3188,7 +3349,7 @@ function exitClockMode(stay){
       followObj=last.followObj;followR=last.followR;
       followObj.getWorldPosition(prevFollowPos);
     }
-    viewPristine=false;idleShot=null;
+    viewPristine=false;idleShot=null;driftT=0;
     setActive(clockActiveName);wakeUI();
   }
 }
@@ -3201,7 +3362,8 @@ function goView(name,instant){
   if(clockMode)exitClockMode(false);
   var fn=VIEWS[name];if(!fn)return;
   setActive(name);currentView=name;
-  viewPristine=true;idleShot=null;
+  viewPristine=true;idleShot=null;viewShotT=0;driftT=0;
+  if(name==='sunrise')sunriseU=0;
   lastInteract=performance.now();wakeUI();
   if(name==='solar'||name==='moon'){
     selectedBody=null;refreshDynamicChip();
@@ -3223,7 +3385,7 @@ function goPlanet(id){
   var b=bodies[id];if(!b)return;
   if(clockMode)exitClockMode(false);
   wakeUI();lastInteract=performance.now();
-  viewPristine=false;idleShot=null;
+  viewPristine=false;idleShot=null;driftT=0;
   if(id==='earth'){goView('earth');}
   else if(id==='sun'){
     setActive('solar');currentView='planet';
@@ -3311,6 +3473,78 @@ function panCamera(dx,dy){
   }
 }
 
+/* ---- dwelling micro-drift: no viewpoint is a
+   surveillance camera. The moment a shot settles --
+   and the moment the hand lets go, from wherever it
+   left the frame -- the camera keeps a slow cinematic
+   breath: an arc drift of a degree or two, a gentler
+   elevation sway, a dolly easing in and out a few
+   percent, a hint of roll and target parallax, every
+   axis on its own incommensurate period so the motion
+   never quite repeats and never fully stops, yet
+   stays far below dizzy or distracting. Amplitudes
+   are per viewpoint: wider and slower for the whole
+   system, closer and livelier for a followed planet,
+   barely a sway when the hand has taken the sunrise
+   or aurora framing over. Velocities are integrated
+   frame by frame, so the drift rides a followed body
+   and re-anchors cleanly after any takeover. ---- */
+var DRIFT={
+  sunrise:{arc:0.7,arcP:144,elev:0.35,elevP:107,
+    dolly:0.012,dollyP:179,roll:0.4,rollP:127},
+  aurora:{arc:0.9,arcP:140,elev:0.45,elevP:103,
+    dolly:0.014,dollyP:167,roll:0.45,rollP:121},
+  earth:{arc:2.0,arcP:150,elev:0.8,elevP:103,
+    dolly:0.022,dollyP:173,roll:0.45,rollP:131},
+  moon:{arc:2.4,arcP:132,elev:1.0,elevP:97,
+    dolly:0.028,dollyP:157,roll:0.5,rollP:119},
+  wide:{arc:1.5,arcP:168,elev:0.6,elevP:113,
+    dolly:0.018,dollyP:191,roll:0.4,rollP:139},
+  solar:{arc:1.15,arcP:190,elev:0.5,elevP:127,
+    dolly:0.016,dollyP:211,roll:0.35,rollP:149},
+  planet:{arc:2.2,arcP:138,elev:0.9,elevP:101,
+    dolly:0.026,dollyP:163,roll:0.5,rollP:121}
+};
+var _driftOff=new THREE.Vector3(),_driftRight=new THREE.Vector3(),
+    _driftShift=new THREE.Vector3();
+function applyDrift(dt){
+  var cfg=DRIFT[currentView]||DRIFT.earth;
+  driftT+=dt;
+  /* ease in from the hand or the arrival, but never
+     from absolute stillness */
+  var env=0.35+0.65*smootherstep01(driftT/5);
+  var w=2*Math.PI;
+  var arcVel=cfg.arc*DEG*w/cfg.arcP
+    *Math.cos(w*driftT/cfg.arcP)*env;
+  var elevVel=cfg.elev*DEG*w/cfg.elevP
+    *Math.cos(w*driftT/cfg.elevP+1.7)*env;
+  var dollyVel=cfg.dolly*w/cfg.dollyP
+    *Math.cos(w*driftT/cfg.dollyP+4.1)*env;
+  var rollVel=cfg.roll*DEG*w/cfg.rollP
+    *Math.cos(w*driftT/cfg.rollP+2.6)*env;
+  _driftOff.copy(camera.position).sub(target);
+  var dist=Math.max(_driftOff.length(),0.0001);
+  _driftRight.crossVectors(camUp,_driftOff);
+  if(_driftRight.lengthSq()<1e-8)_driftRight.set(1,0,0);
+  _driftRight.normalize();
+  _driftOff.applyAxisAngle(camUp,arcVel*dt);
+  _driftOff.applyAxisAngle(_driftRight,elevVel*dt);
+  camUp.applyAxisAngle(_driftRight,elevVel*dt).normalize();
+  _driftOff.multiplyScalar(Math.exp(dollyVel*dt));
+  camera.position.copy(target).add(_driftOff);
+  _v1.copy(target).sub(camera.position).normalize();
+  camUp.applyAxisAngle(_v1,rollVel*dt).normalize();
+  /* parallax: the aim itself wanders a fraction of a
+     percent of the distance, so foreground and stars
+     slide gently against each other */
+  _driftShift.copy(_driftRight)
+    .multiplyScalar(dist*0.004*w/89
+      *Math.cos(w*driftT/89+0.9)*env*dt)
+    .addScaledVector(camUp,dist*0.003*w/67
+      *Math.cos(w*driftT/67+3.4)*env*dt);
+  target.add(_driftShift);camera.position.add(_driftShift);
+}
+
 /* pointer input: 1 finger rotate, 2 finger pinch + pan */
 var pointers=new Map(),pinchDist=0,lastTap=0,dragMoved=0;
 /* drag inertia: a released flick keeps gliding and
@@ -3375,6 +3609,9 @@ function endPointer(e){
   var wasSingle=pointers.size===1;
   pointers.delete(e.pointerId);
   if(pointers.size<2)pinchDist=0;
+  /* the hand lets go: the micro-drift re-anchors here
+     and breathes on from the new framing */
+  if(pointers.size===0)driftT=0;
   lastInteract=performance.now();
   if(wasSingle&&!clockMode&&dragMoved>14&&
      performance.now()-(inertia.t||0)<90&&
@@ -3401,7 +3638,7 @@ el.addEventListener('pointercancel',endPointer);
 el.addEventListener('wheel',function(e){
   e.preventDefault();if(SCR)return;
   fly=null;inertia.active=false;lastInteract=performance.now();
-  viewPristine=false;idleShot=null;
+  viewPristine=false;idleShot=null;driftT=0;
   if(clockMode)exitClockMode(true);
   zoomCamera(Math.exp(e.deltaY*0.0011));
 },{passive:false});
@@ -3411,7 +3648,7 @@ window.addEventListener('keydown',function(e){
   lastInteract=performance.now();
   if(e.key.indexOf('Arrow')===0||e.key==='+'||e.key==='='
      ||e.key==='-'||e.key==='_'){
-    viewPristine=false;idleShot=null;}
+    viewPristine=false;idleShot=null;driftT=0;}
   var names=['sunrise','aurora','earth','moon','wide','solar'];
   if(e.key>='1'&&e.key<='6')goView(names[+e.key-1]);
   else if(e.key==='7')toggleClockMode();
@@ -3681,7 +3918,8 @@ resize();
    no glide, no settling. Normal mode opens with the
    establishing shot: wide and low, off to one side in
    the dark, arcing up and dollying in while the lens
-   slowly compresses onto the sunrise edge; any touch
+   slowly compresses onto the pre-dawn limb, and the
+   sunrise then rises from nothing; any touch
    takes the camera over at once. */
 if(SCR)enterClockMode(true);
 else if(REDUCED)goView('sunrise',true);
@@ -3802,20 +4040,18 @@ function animate(){
     rotateCamera(inertia.x*dt,inertia.y*dt);
     var decay=Math.exp(-dt*2.3);
     inertia.x*=decay;inertia.y*=decay;
-    if(Math.hypot(inertia.x,inertia.y)<10)inertia.active=false;
-  }else if(!REDUCED&&pointers.size===0&&
-      performance.now()-lastInteract>7000){
-    var idleT=(performance.now()-lastInteract-7000)/1000;
+    if(Math.hypot(inertia.x,inertia.y)<10){
+      inertia.active=false;driftT=0;}
+  }else if(!REDUCED&&pointers.size===0){
+    /* dwelling is directed from the first settled frame,
+       never after a surveillance-camera pause: the
+       sunrise and aurora views run their authored shots
+       (the reveal from nothing; the oval glide), every
+       other viewpoint -- and any framing the hand has
+       taken over -- breathes with the micro-drift */
     if(viewPristine&&(currentView==='sunrise'
         ||currentView==='aurora')){
-      /* the held gaze: an untouched composed shot keeps
-         directing itself. The sunrise breathes around
-         the diamond moment on a 160-second cycle --
-         emergence, afterglow, and back -- while the
-         aurora glides along the oval and returns, each
-         movement swelling from stillness. The blend in
-         from the arrival pose takes ten seconds, so the
-         camera never lurches into motion. */
+      viewShotT+=dt;
       if(!idleShot||idleShot.view!==currentView)
         idleShot={view:currentView,
           fromPos:camera.position.clone(),
@@ -3823,14 +4059,19 @@ function animate(){
           fromFov:camera.fov};
       var desired;
       if(currentView==='sunrise'){
-        var uu=0.50-0.07*Math.cos(2*Math.PI*idleT/160);
-        desired=sunriseShotPose(uu,false);
+        sunriseU=sunriseDwellU(viewShotT);
+        desired=microPose(
+          sunriseShotPose(sunriseU,false),
+          viewShotT,0.35,0.008,0.3);
       }else{
-        var cyc=(idleT%76)/76;
-        var tt=cyc<0.5?cyc*2:2-cyc*2;
-        desired=auroraShotPose(shotEase(tt),false);
+        desired=microPose(
+          auroraShotPose(auroraDwellT(viewShotT),false),
+          viewShotT,0.5,0.01,0.35);
       }
-      var blend=smootherstep01(idleT/10);
+      /* a short blend from wherever the camera actually
+         settled (arrival pose, or a tap that stopped the
+         flight) so the shot never lurches into motion */
+      var blend=smootherstep01(viewShotT/2.5);
       camera.position.lerpVectors(idleShot.fromPos,
         desired.pos,blend);
       target.lerpVectors(idleShot.fromTarget,
@@ -3839,15 +4080,7 @@ function animate(){
         .normalize();
       desiredFov=lerp(idleShot.fromFov,desired.fov,blend);
     }else{
-      /* cinematic idle elsewhere: an arc shot that
-         breathes -- speed swells and ebbs, a gentle
-         dolly drifts in and out, eased in from rest */
-      var ramp=clamp(idleT/8,0,1);ramp=ramp*ramp*(3-2*ramp);
-      var env=0.55+0.45*Math.sin(elapsed*0.021+1.3);
-      rotateCamera(dt*0.85*env*ramp,
-        Math.sin(elapsed*0.07)*dt*0.30*env*ramp);
-      zoomCamera(Math.exp(0.004*Math.sin(elapsed*0.045+0.8)
-        *env*ramp*dt));
+      applyDrift(dt);
     }
   }
 
@@ -3868,10 +4101,12 @@ function animate(){
     earthMat.uniforms.uClock.value=elapsed;}
   updateClouds(elapsed); /* cloud drift: days, not minutes */
   auroraMat.uniforms.uTime.value=elapsed;
-  /* slow substorm breathing over the curtain base level */
+  /* slow breathing over the curtain base level:
+     incommensurate frequencies, so it never repeats */
   auroraMat.uniforms.uIntensity.value=0.85*
-    (0.88+0.20*Math.pow(0.5+0.5*Math.sin(elapsed*0.14
-      +1.8*Math.sin(elapsed*0.043)),3));
+    (0.90+0.10*Math.sin(elapsed*0.113)
+      +0.07*Math.sin(elapsed*0.0417+2.1)
+      +0.05*Math.sin(elapsed*0.0231+5.3));
   sunMat.uniforms.uTime.value=elapsed;
   /* exposure itself is the auto-iris in renderFrame,
      driven by sun visibility from updateFlare */
@@ -3906,7 +4141,9 @@ function animate(){
   monitorPerf(dtRaw);
   renderFrame();
 }
-animate();
+/* first frame after DOMContentLoaded, so shader
+   compilation never blocks page load */
+requestAnimationFrame(animate);
 })();
 </script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script></body>
