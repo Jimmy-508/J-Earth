@@ -35,42 +35,6 @@
   #scene canvas{display:block}
   #vignette{position:fixed;inset:0;pointer-events:none;z-index:3;
     background:radial-gradient(ellipse at 50% 46%,transparent 52%,rgba(0,2,10,.42) 100%)}
-  #flare{position:fixed;inset:0;pointer-events:none;z-index:4;overflow:hidden;
-    mix-blend-mode:screen}
-  #flare .el{position:absolute;left:0;top:0;will-change:transform,opacity;opacity:0}
-  /* veiling glare: the whole frame warms toward the sun */
-  #flareVeil{width:150vmax;height:150vmax;margin:-75vmax 0 0 -75vmax;
-    border-radius:50%;
-    background:radial-gradient(circle,rgba(255,214,160,.13) 0%,
-      rgba(255,186,120,.06) 20%,rgba(255,170,105,.018) 34%,
-      transparent 50%)}
-  #flareGlow{width:560px;height:560px;margin:-280px 0 0 -280px;border-radius:50%;
-    background:radial-gradient(circle,rgba(255,255,250,1) 0%,rgba(255,246,222,.82) 7%,
-      rgba(255,228,178,.48) 17%,rgba(255,205,140,.24) 29%,
-      rgba(255,182,112,.09) 44%,transparent 54%)}
-  #flareHalo{width:700px;height:700px;margin:-350px 0 0 -350px;border-radius:50%;
-    background:radial-gradient(circle,rgba(255,220,170,.05) 0%,transparent 36%,
-      rgba(255,216,162,.12) 48%,rgba(255,196,138,.06) 55%,
-      rgba(170,205,255,.03) 60%,transparent 66%)}
-  /* diffraction sunstar: eight fine aperture rays */
-  #flareSpikes{width:680px;height:680px;margin:-340px 0 0 -340px;
-    border-radius:50%;filter:blur(1.2px);
-    background:repeating-conic-gradient(from 14deg,
-      transparent 0deg,rgba(255,242,216,.50) 1.1deg,
-      transparent 2.6deg,transparent 45deg);
-    -webkit-mask-image:radial-gradient(circle,#000 0%,rgba(0,0,0,.55) 30%,transparent 52%);
-            mask-image:radial-gradient(circle,#000 0%,rgba(0,0,0,.55) 30%,transparent 52%)}
-  #flareStreak{width:1240px;height:30px;margin:-15px 0 0 -620px;
-    background:linear-gradient(90deg,transparent,rgba(165,205,255,.14) 16%,
-      rgba(255,220,170,.22) 34%,rgba(255,248,230,.95) 50%,
-      rgba(255,220,170,.22) 66%,rgba(165,205,255,.14) 84%,transparent);
-    -webkit-mask-image:linear-gradient(180deg,transparent,#000 50%,transparent);
-            mask-image:linear-gradient(180deg,transparent,#000 50%,transparent)}
-  #flareStreakV{width:24px;height:640px;margin:-320px 0 0 -12px;
-    background:linear-gradient(180deg,transparent,rgba(255,232,196,.42) 50%,transparent);
-    -webkit-mask-image:linear-gradient(90deg,transparent,#000 50%,transparent);
-            mask-image:linear-gradient(90deg,transparent,#000 50%,transparent)}
-  .ghost{border-radius:50%}
   #bar{position:fixed;left:50%;transform:translate(-50%,0);z-index:7;
     bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
     display:flex;gap:4px;padding:5px;border-radius:999px;
@@ -221,18 +185,6 @@
 <body>
 <div id="scene"></div>
 <div id="vignette"></div>
-<div id="flare">
-  <div class="el" id="flareVeil"></div>
-  <div class="el" id="flareHalo"></div>
-  <div class="el ghost" data-g="0"></div>
-  <div class="el ghost" data-g="1"></div>
-  <div class="el ghost" data-g="2"></div>
-  <div class="el ghost" data-g="3"></div>
-  <div class="el" id="flareSpikes"></div>
-  <div class="el" id="flareStreak"></div>
-  <div class="el" id="flareStreakV"></div>
-  <div class="el" id="flareGlow"></div>
-</div>
 <!-- the bottom bar, info chip, planet labels and credit
      are built by the script in normal mode only; in
      screensaver mode (?scr=1) they are never created -->
@@ -1038,94 +990,222 @@ function atmoMaterial(strength,scale){
       /* forward scattering (Henyey-Greenstein, g~0.62):
          looking sunward through the limb flares warm */
       '  float cosT=dot(ray,L);',
-      '  float g=0.62;',
-      '  float phase=(1.0-g*g)/pow(1.0+g*g-2.0*g*cosT,1.5)*0.42;',
-      '  vec3 col=mix(vec3(0.16,0.42,1.0),vec3(0.38,0.66,1.0),',
+      /* two-lobe Henyey-Greenstein Mie (tight + mid, after
+         J-Cosmos): forward scatter hugs the sun contact
+         point instead of washing the whole terminator ring */
+      '  float gT=0.945;float gM=0.85;',
+      '  float mieT=(1.0-gT*gT)/max(0.010,pow(1.0+gT*gT-2.0*gT*cosT,1.5))*0.044;',
+      '  float mieM=(1.0-gM*gM)/max(0.024,pow(1.0+gM*gM-2.0*gM*cosT,1.5))*0.048;',
+      '  float angSun=acos(clamp(cosT,-1.0,1.0));',
+      '  float contact=exp(-pow(angSun/0.20,2.0));',
+      '  float amberArc=exp(-pow(angSun/0.36,2.0));',
+      '  float phase=(mieT+mieM)*(0.14+0.86*amberArc);',
+      '  vec3 col=mix(vec3(0.10,0.38,0.98),vec3(0.30,0.60,1.0),',
       '    clamp(h*0.5+0.5,0.0,1.0));',
-      '  col=mix(col,vec3(1.28,0.62,0.26),term*0.85);',
-      '  col=mix(col,vec3(1.12,0.36,0.15),ember*0.58);',
-      '  col+=vec3(1.05,0.66,0.36)*phase*term*0.68;',
+      /* dawn colours burn at the contact, cool to sapphire
+         away from it: gold arc, ember core, warm-white kiss */
+      '  col=mix(col,vec3(1.20,0.60,0.24),term*(0.30+0.62*amberArc));',
+      '  col=mix(col,vec3(1.08,0.34,0.13),ember*(0.22+0.58*contact));',
+      '  col=mix(col,vec3(1.05,0.88,0.64),',
+      '    contact*term*clamp(0.5-h,0.0,1.0)*0.55);',
+      '  col+=vec3(1.02,0.62,0.32)*phase*term*0.60;',
       '  col=mix(col,vec3(0.24,0.95,0.52),',
       '    nightF*exp(-h*h*5.0)*0.30);',
       '  float a=halo*uStrength*',
-      '    (0.06+day*0.55+term*0.60+ember*0.20+nightF*0.12)',
-      '    *(0.74+0.44*clamp(phase,0.0,1.6));',
+      '    (0.06+day*0.52+term*0.52+ember*0.16+nightF*0.12)',
+      '    *(0.78+0.40*clamp(phase,0.0,1.4));',
+      /* chroma-preserving filmic rolloff: only the contact
+         arc reaches incandescent, the blue stays pure */
+      '  float maxC=max(col.r,max(col.g,col.b));',
+      '  if(maxC>0.001)col*=1.0/(1.0+maxC*(0.52-0.24*contact));',
       '  gl_FragColor=vec4(col,a);',
       '}'].join('\n'),
     transparent:true,depthWrite:false,side:THREE.BackSide,
     blending:THREE.AdditiveBlending});
 }
 var atmoOuter=new THREE.Mesh(new THREE.SphereGeometry(R*1.22,72,48),
-  atmoMaterial(0.38,0.075));
+  atmoMaterial(0.30,0.075));
 atmoOuter.renderOrder=6;scene.add(atmoOuter);
 var atmoInner=new THREE.Mesh(new THREE.SphereGeometry(R*1.10,72,48),
-  atmoMaterial(0.62,0.026));
+  atmoMaterial(0.46,0.026));
 atmoInner.renderOrder=6;scene.add(atmoInner);
 
-/* ---- aurora curtains: two additive shells pinned to the
-   poles. Ovals ~23 deg from each pole, wobbling, rayed
-   along longitude, travelling brightness waves and slow
-   substorm surges. Night side only. The upper shell sits
-   higher and more purple, so from the limb the curtains
-   show real height above the horizon. ---- */
-function auroraMaterial(shell){
-  return new THREE.ShaderMaterial({
-    uniforms:{uTime:{value:0},uShell:{value:shell},uSunDir:{value:SUN_DIR}},
-    vertexShader:[
-      'varying vec3 vDir;varying vec3 vWorldDir;varying vec3 vWorldPos;',
-      'void main(){vDir=normalize(position);',
-      '  vWorldDir=normalize(mat3(modelMatrix)*position);',
-      '  vec4 w=modelMatrix*vec4(position,1.0);vWorldPos=w.xyz;',
-      '  gl_Position=projectionMatrix*viewMatrix*w;}'].join('\n'),
-    fragmentShader:[
-      'uniform float uTime;uniform float uShell;uniform vec3 uSunDir;',
-      'varying vec3 vDir;varying vec3 vWorldDir;varying vec3 vWorldPos;',
-      NOISE_GLSL,
-      'void main(){',
-      '  vec3 d=normalize(vDir);',
-      '  float poleDist=acos(clamp(abs(d.y),0.0,1.0));',
-      '  float lon=atan(d.z,d.x);',
-      '  float wob=0.050*sin(lon*2.0+uTime*0.045)',
-      '           +0.034*sin(lon*5.0-uTime*0.031)',
-      '           +0.020*sin(lon*9.0+uTime*0.06);',
-      '  float center=0.40+wob-uShell*0.035;',
-      '  float dd=poleDist-center;',
-      '  float w=dd>0.0?0.034:0.070;',
-      '  float band=exp(-dd*dd/(w*w));',
-      '  float glow=exp(-dd*dd/(0.13*0.13))*0.30;',
-      '  float sunAmt=dot(normalize(vWorldDir),normalize(uSunDir));',
-      '  float night=1.0-smoothstep(-0.30,-0.03,sunAmt);',
-      '  float surge=0.72+0.55*pow(0.5+0.5*sin(uTime*0.14',
-      '    +1.8*sin(uTime*0.043)),3.0);',
-      '  float base=(band+glow)*night*surge;',
-      '  if(base<0.004)discard;',
-      '  vec2 lc=vec2(cos(lon),sin(lon));',
-      /* curtain rays: fine striations drifting along the oval */
-      '  float rays=0.35+1.05*noise3(vec3(lc*11.0,uTime*0.022));',
-      '  rays*=0.55+0.85*noise3(vec3(lc*42.0,uTime*0.045+7.0));',
-      '  rays*=0.75+0.50*noise3(vec3(lc*90.0,uTime*0.08+3.0));',
-      /* brightness waves travelling along the curtain */
-      '  float wave=0.72+0.55*sin(lon*3.0-uTime*0.42',
-      '    +2.2*sin(uTime*0.10)+1.5*sin(lon*2.0+uTime*0.07));',
-      '  vec3 col=mix(vec3(0.16,1.0,0.40),vec3(0.08,0.88,0.72),',
-      '    1.0-smoothstep(-0.10,0.0,dd));',
-      '  col=mix(col,vec3(0.60,0.24,0.95),',
-      '    smoothstep(0.010,0.075,dd)*(0.55+0.45*uShell));',
-      '  col=mix(col,vec3(0.95,0.30,0.55),',
-      '    smoothstep(0.045,0.10,dd)*0.35*(1.0-uShell));',
-      '  vec3 V=normalize(cameraPosition-vWorldPos);',
-      '  float limb=pow(1.0-abs(dot(normalize(vWorldDir),V)),1.5);',
-      '  float a=clamp(base*rays*wave*(0.42+1.35*limb),0.0,1.0);',
-      '  a*=mix(0.92,0.55,uShell);',
-      '  gl_FragColor=vec4(col,a*0.92);',
-      '}'].join('\n'),
-    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending});
+/* ---- aurora: multi-layer closed curtains (after
+   J-Cosmos). Five nested, continuous 360-degree sinuous
+   ribbons per pole, standing from ~1.01R to ~1.16R, so
+   the curtains have real height and parallax at the limb
+   instead of paint on a shell. Integer harmonics in phi
+   make every ribbon weld shut with no seam or cut end;
+   the shader samples 3D direction noise (no UV seam),
+   with a bright lower floor, ray filaments, spire fade,
+   night-side visibility and grazing fold feathering.
+   Palette: emerald -> aqua -> violet/crimson crown, rose
+   lower edge on energetic crests. uDetail drops the fine
+   ray octave on weak GPUs (quality watchdog). ---- */
+function auroraGeometry(){
+  var ribbons=[
+    {hemi:1,colat:0.28,fold:0.040,k1:2,k2:5,k3:7,hMin:1.012,hMax:1.132,seed:1.13,speed:0.82},
+    {hemi:1,colat:0.33,fold:0.052,k1:3,k2:6,k3:9,hMin:1.011,hMax:1.164,seed:2.71,speed:1.05},
+    {hemi:1,colat:0.37,fold:0.048,k1:2,k2:4,k3:8,hMin:1.012,hMax:1.148,seed:4.39,speed:0.94},
+    {hemi:1,colat:0.41,fold:0.056,k1:3,k2:7,k3:10,hMin:1.013,hMax:1.138,seed:6.17,speed:1.18},
+    {hemi:1,colat:0.45,fold:0.042,k1:2,k2:5,k3:11,hMin:1.014,hMax:1.124,seed:8.53,speed:0.74},
+    {hemi:-1,colat:0.29,fold:0.042,k1:2,k2:5,k3:8,hMin:1.012,hMax:1.134,seed:10.7,speed:0.85},
+    {hemi:-1,colat:0.34,fold:0.054,k1:3,k2:6,k3:9,hMin:1.011,hMax:1.162,seed:12.9,speed:1.08},
+    {hemi:-1,colat:0.38,fold:0.046,k1:2,k2:4,k3:7,hMin:1.012,hMax:1.146,seed:14.6,speed:0.92},
+    {hemi:-1,colat:0.42,fold:0.052,k1:3,k2:7,k3:10,hMin:1.013,hMax:1.136,seed:16.4,speed:1.15},
+    {hemi:-1,colat:0.46,fold:0.040,k1:2,k2:5,k3:11,hMin:1.014,hMax:1.122,seed:18.8,speed:0.78}
+  ];
+  /* geomagnetic pole offset from the rotation pole */
+  var magTilt=new THREE.Quaternion()
+    .setFromEuler(new THREE.Euler(0.17,0.45,0.08));
+  var segsAlong=128,segsHeight=8;
+  var pos=[],nor=[],uvs=[],meta=[],idx=[];
+  var base=0,tmp=new THREE.Vector3();
+  ribbons.forEach(function(rib){
+    for(var i=0;i<=segsAlong;i++){
+      var u=i/segsAlong,phi=u*Math.PI*2;
+      var fold=Math.sin(phi*rib.k1+rib.seed)*rib.fold
+        +Math.cos(phi*rib.k2-rib.seed*1.3)*rib.fold*0.48
+        +Math.sin(phi*rib.k3+rib.seed*0.7)*rib.fold*0.22;
+      var colat=clamp(rib.colat+fold,0.18,0.56);
+      var sinC=Math.sin(colat),cosC=Math.cos(colat)*rib.hemi;
+      var dir=new THREE.Vector3(sinC*Math.cos(phi),cosC,
+        sinC*Math.sin(phi)).applyQuaternion(magTilt).normalize();
+      var crest=0.74+0.26*Math.sin(phi*rib.k2+rib.seed)
+        *Math.cos(phi*rib.k1-rib.seed*0.8);
+      var localMax=rib.hMin+(rib.hMax-rib.hMin)*crest;
+      for(var j=0;j<=segsHeight;j++){
+        var v=j/segsHeight;
+        var r=R*(rib.hMin+(localMax-rib.hMin)*v);
+        tmp.copy(dir).multiplyScalar(r);
+        pos.push(tmp.x,tmp.y,tmp.z);
+        nor.push(dir.x,dir.y,dir.z);
+        uvs.push(u,v);
+        meta.push(rib.seed,rib.speed);
+      }
+    }
+    var row=segsHeight+1;
+    for(var a=0;a<segsAlong;a++)for(var b=0;b<segsHeight;b++){
+      var p0=base+a*row+b,p1=base+(a+1)*row+b;
+      var p2=p1+1,p3=p0+1;
+      idx.push(p0,p1,p3,p1,p2,p3);
+    }
+    base+=(segsAlong+1)*row;
+  });
+  var geo=new THREE.BufferGeometry();
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  geo.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
+  geo.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+  geo.setAttribute('aMeta',new THREE.Float32BufferAttribute(meta,2));
+  geo.setIndex(idx);
+  return geo;
 }
-var auroraMats=[auroraMaterial(0),auroraMaterial(1)];
-var auroraLow=new THREE.Mesh(new THREE.SphereGeometry(R*1.048,80,54),auroraMats[0]);
-auroraLow.renderOrder=5;earthGroup.add(auroraLow);
-var auroraHigh=new THREE.Mesh(new THREE.SphereGeometry(R*1.095,80,54),auroraMats[1]);
-auroraHigh.renderOrder=5;earthGroup.add(auroraHigh);
+var auroraMat=new THREE.ShaderMaterial({
+  uniforms:{uTime:{value:0},uSunDir:{value:SUN_DIR},
+    uIntensity:{value:1.08},uDetail:{value:1}},
+  vertexShader:[
+    'attribute vec2 aMeta;',
+    'uniform float uTime;',
+    'varying vec2 vUv;varying vec2 vMeta;',
+    'varying vec3 vWorldNormal;varying vec3 vWorldPos;',
+    'varying vec3 vLocalDir;',
+    'void main(){',
+    '  vUv=uv;vMeta=aMeta;',
+    '  float seed=aMeta.x;float speed=aMeta.y;',
+    '  float t=uTime*0.20*speed;',
+    '  float phi=uv.x*6.2831853;',
+    '  vec3 radial=normalize(position);',
+    '  vLocalDir=radial;',
+    '  vec3 tA=normalize(cross(radial,',
+    '    abs(radial.y)<0.9?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0)));',
+    '  vec3 tB=cross(radial,tA);',
+    /* integer harmonics: billowing welds shut at phi=0/2pi */
+    '  float wave1=sin(phi*4.0+t*1.10+seed)*0.020;',
+    '  float wave2=cos(phi*7.0-t*0.72+seed*1.6)*0.010;',
+    '  float lift=sin(phi*3.0+t*0.50+seed*0.7)*0.008;',
+    '  float sway=(0.24+0.76*uv.y)*length(position);',
+    '  vec3 disp=position+tA*(wave1*sway)+tB*(wave2*sway)',
+    '    +radial*(lift*uv.y*length(position));',
+    '  vec4 w=modelMatrix*vec4(disp,1.0);',
+    '  vWorldPos=w.xyz;',
+    '  vWorldNormal=normalize(mat3(modelMatrix)*normal);',
+    '  gl_Position=projectionMatrix*viewMatrix*w;',
+    '}'].join('\n'),
+  fragmentShader:[
+    'uniform float uTime;uniform vec3 uSunDir;',
+    'uniform float uIntensity;uniform float uDetail;',
+    'varying vec2 vUv;varying vec2 vMeta;',
+    'varying vec3 vWorldNormal;varying vec3 vWorldPos;',
+    'varying vec3 vLocalDir;',
+    NOISE_GLSL,
+    'void main(){',
+    '  float v=vUv.y;',
+    '  float seed=vMeta.x;float speed=vMeta.y;',
+    '  float t=uTime*0.14*speed;',
+    /* 3D direction noise: continuous curtains, soft gaps,
+       never a hard cut edge */
+    '  vec3 pBase=vLocalDir*4.6',
+    '    +vec3(seed*0.19,-seed*0.13,seed*0.27);',
+    '  float swellA=noise3(pBase+vec3(t*0.28,-t*0.12,t*0.21));',
+    '  float swellB=noise3(pBase*1.85',
+    '    +vec3(-t*0.22,t*0.15,-t*0.19));',
+    '  float swell=swellA*0.62+swellB*0.38;',
+    '  float presence=smoothstep(0.26,0.68,swell);',
+    '  if(presence<0.004)discard;',
+    /* domain-warped vertical ray filaments */
+    '  vec3 warp=vec3(swellA-0.5,(swellB-0.5)*0.4,',
+    '    (swellA-swellB)*0.7)*0.42;',
+    '  float rayA=noise3((vLocalDir+warp)*14.5',
+    '    +vec3(t*0.18,-v*0.85-t*0.32,-t*0.15));',
+    '  float rays=0.55+0.52*pow(rayA,1.55);',
+    '  if(uDetail>0.8){',
+    '    float rayB=noise3((vLocalDir-warp*0.6)*26.0',
+    '      +vec3(-t*0.24,-v*1.15-t*0.44,t*0.20));',
+    '    rays+=0.30*pow(rayB,1.95);}',
+    /* bright lower floor, body fade, spire melt */
+    '  float spire=0.54+0.46*smoothstep(0.18,0.86,swellB);',
+    '  float vN=v/max(0.32,spire);',
+    '  float floorGlow=exp(-pow((vN-0.10)/0.14,2.0))*0.34;',
+    '  float body=smoothstep(0.0,0.09,vN)',
+    '    *(exp(-vN*1.55)*1.05+pow(max(0.0,1.0-vN),2.8)*0.42);',
+    '  float vert=(body+floorGlow)*smoothstep(1.0,0.68,vN);',
+    /* brightest over the night hemisphere */
+    '  vec3 N=normalize(vWorldNormal);',
+    '  float ndotl=dot(N,normalize(uSunDir));',
+    '  float nightVis=mix(1.0,0.15,smoothstep(-0.22,0.24,ndotl));',
+    /* grazing column brightening, fold feathering */
+    '  vec3 V=normalize(cameraPosition-vWorldPos);',
+    '  float ndv=abs(dot(N,V));',
+    '  float feather=smoothstep(0.015,0.22,ndv);',
+    '  float limbBoost=(0.58+0.88*pow(1.0-ndv,1.30))',
+    '    *mix(0.06,1.0,feather);',
+    /* ISS emission palette */
+    '  float crestE=smoothstep(0.52,0.84,swell);',
+    '  vec3 col=mix(vec3(0.22,0.78,0.48),vec3(0.20,0.66,0.76),',
+    '    smoothstep(0.20,0.52,vN));',
+    '  vec3 topCol=mix(vec3(0.54,0.30,0.78),vec3(0.80,0.24,0.36),',
+    '    crestE*0.64);',
+    '  col=mix(col,topCol,smoothstep(0.40,0.84,vN));',
+    '  col=mix(col,vec3(0.78,0.26,0.50),',
+    '    smoothstep(0.14,0.0,vN)*crestE*0.46);',
+    '  float alpha=presence*rays*vert*nightVis*limbBoost',
+    '    *uIntensity*0.76;',
+    /* diffuse body fill between the ray filaments, so the
+       curtains read as silk volume, not wire rings */
+    '  alpha=alpha*0.85+presence*vert*nightVis*uIntensity*0.14;',
+    '  if(alpha<0.003)discard;',
+    '  gl_FragColor=vec4(clamp(col*alpha*1.48,vec3(0.0),vec3(3.4)),',
+    '    clamp(alpha,0.0,0.92));',
+    '}'].join('\n'),
+  transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  blending:THREE.CustomBlending,
+  blendSrc:THREE.OneFactor,blendDst:THREE.OneFactor});
+if((navigator.hardwareConcurrency||8)<=2||
+   (navigator.deviceMemory&&navigator.deviceMemory<=2))
+  auroraMat.uniforms.uDetail.value=0;
+var auroraMesh=new THREE.Mesh(auroraGeometry(),auroraMat);
+auroraMesh.renderOrder=5;auroraMesh.frustumCulled=false;
+earthGroup.add(auroraMesh);
 
 /* ================= sun =================
    Granulated near-white disc with limb darkening (from
@@ -1157,7 +1237,7 @@ var sunMat=new THREE.ShaderMaterial({
        but the extra stops are what the bloom halos --
        without them the sun is only just past threshold
        and the glow never materialises */
-    '  col*=mix(1.10,2.15,pow(limb,1.5));',
+    '  col*=mix(1.10,2.30,pow(limb,1.5));',
     '  gl_FragColor=vec4(col,1.0);',
     '}'].join('\n')});
 var sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_R,64,44),sunMat);
@@ -1183,15 +1263,15 @@ function sunSprite(scale,opacity,color){
   s.position.copy(sunPos);s.scale.set(scale,scale,1);scene.add(s);
   return s;
 }
-var sunCore=sunSprite(SUN_R*3.1,0.95,0xfffdf4);
-var corona1=sunSprite(SUN_R*6.2,0.50,0xfff0d8);
-var corona2=sunSprite(SUN_R*13,0.16,0xffdfae);
+var sunCore=sunSprite(SUN_R*3.1,0.80,0xfffdf4);
+var corona1=sunSprite(SUN_R*6.2,0.38,0xfff0d8);
+var corona2=sunSprite(SUN_R*13,0.12,0xffdfae);
 /* colour multipliers past 1.0: the corona is a light
    source, not a decal -- its inner stops sit well into
    HDR so the bloom wraps the disc in a real halo */
-sunCore.material.color.setRGB(1.95,1.80,1.58);
-corona1.material.color.setRGB(1.50,1.32,1.08);
-corona2.material.color.setRGB(1.28,1.08,0.84);
+sunCore.material.color.setRGB(1.75,1.62,1.42);
+corona1.material.color.setRGB(1.38,1.22,1.00);
+corona2.material.color.setRGB(1.20,1.02,0.80);
 
 /* ================= moon =================
    Real 2K surface (maria, highlands, crater fields), the
@@ -1923,110 +2003,234 @@ function refreshDynamicChip(){
 }
 
 /* ================= lens flare =================
-   Screen-space photographic flare: warm glow, anamorphic
-   streak, halo ring and ghost reflections along the
-   sun-centre axis. Intensity comes from the analytic
-   occlusion of the sun by Earth, so the flare blooms
-   exactly as the sun grazes the atmosphere's edge —
-   the diamond-ring moment — and dies behind the disc. */
-var flareGlow=document.getElementById('flareGlow');
-var flareHalo=document.getElementById('flareHalo');
-var flareVeil=document.getElementById('flareVeil');
-var flareSpikes=document.getElementById('flareSpikes');
-var flareStreak=document.getElementById('flareStreak');
-var flareStreakV=document.getElementById('flareStreakV');
-/* shared with the bloom composite: how hard the sun is
-   currently driving the lens (0 away from it, ~1.3 at
-   the diamond-ring graze) */
-var sunGlow=0;
-var ghostEls=[].slice.call(document.querySelectorAll('.ghost'));
-var ghostCfg=[
-  {k:-0.42,size:88, col:'rgba(140,190,255,.15)'},
-  {k:-0.85,size:48, col:'rgba(255,190,130,.16)'},
-  {k:-1.35,size:136,col:'rgba(120,220,190,.08)'},
-  {k:0.45, size:36, col:'rgba(255,220,170,.15)'}
-];
-ghostEls.forEach(function(el,i){
-  var s=ghostCfg[i].size;
-  el.style.width=s+'px';el.style.height=s+'px';
-  el.style.margin=(-s/2)+'px 0 0 '+(-s/2)+'px';
-  el.style.background='radial-gradient(circle,transparent 40%,'+
-    ghostCfg[i].col+' 52%,transparent 62%)';
-});
+   Cinema optics overlay (after J-Cosmos SolarLensFlare):
+   a fullscreen additive shader quad rendered after the
+   bloom composite. Composition, in order: incandescent
+   core pinpoint, inverse-power inner halo, two-scale
+   veiling glare, irregular organic diffraction rays (no
+   rigid aperture star), horizontal anamorphic streak
+   with R/G/B chromatic dispersion, and three restrained
+   glass ghosts along the true optical axis (warm bokeh,
+   anti-reflective coating ring, pinpoint). A filmic
+   shoulder keeps the core white-gold without clipping.
+   The anchor is the visible crescent, not the occluded
+   sun centre: as Earth covers the disc the anchor slides
+   to the surviving limb sliver. Intensity follows
+   pow(visibility,0.60) with exponential smoothing --
+   silky rise at first light, immediate clean shutoff
+   behind the disc, zero false glow. The same visibility
+   drives the auto-iris exposure and bloom breathing
+   (fast vs adapted visibility, first-light kiss). */
+var flareScene=new THREE.Scene();
+var flareCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+var flareMat=new THREE.ShaderMaterial({
+  transparent:true,depthTest:false,depthWrite:false,
+  blending:THREE.AdditiveBlending,
+  uniforms:{uSunUv:{value:new THREE.Vector2(0.5,0.5)},
+    uAspect:{value:1},uVisibility:{value:0},
+    uIntensity:{value:0},uFirstLight:{value:0},
+    uCrescent:{value:0},uSizeScale:{value:1}},
+  vertexShader:'varying vec2 vUv;void main(){vUv=uv;'+
+    'gl_Position=vec4(position.xy,0.0,1.0);}',
+  fragmentShader:[
+    'uniform vec2 uSunUv;uniform float uAspect;',
+    'uniform float uVisibility;uniform float uIntensity;',
+    'uniform float uFirstLight;uniform float uCrescent;',
+    'uniform float uSizeScale;',
+    'varying vec2 vUv;',
+    'float cinemaGhost(vec2 uv,vec2 center,float radius,',
+    '  float aspect,float ringWeight){',
+    '  vec2 d=(uv-center)*vec2(aspect,1.0);',
+    '  float r=length(d)/max(radius,1e-4);',
+    '  if(r>1.45)return 0.0;',
+    '  float softDisc=exp(-r*r*2.6)*0.48;',
+    '  float ring=exp(-pow((r-0.84)/0.17,2.0))*ringWeight;',
+    '  return softDisc+ring;}',
+    /* irregular micro-diffraction: incommensurate harmonics,
+       temporally stable, never a geometric star filter */
+    'float organicRays(float angle){',
+    '  float combined=0.42*sin(angle*5.0+0.42)',
+    '    +0.30*sin(angle*7.0-1.15)',
+    '    +0.18*sin(angle*11.0+2.08)',
+    '    +0.10*sin(angle*17.0-0.65);',
+    '  float p=max(0.0,combined*0.55+0.45);',
+    '  return p*p*p;}',
+    'void main(){',
+    '  if(uIntensity<=0.001||uVisibility<=0.0015)discard;',
+    '  vec2 aspectScale=vec2(uAspect,1.0);',
+    '  vec2 delta=(vUv-uSunUv)*aspectScale;',
+    '  float dist=length(delta);',
+    '  float angle=atan(delta.y,delta.x);',
+    '  vec2 fromCenter=(uSunUv-vec2(0.5))*aspectScale;',
+    '  float axisAngle=atan(fromCenter.y,fromCenter.x);',
+    '  float offAxis=clamp(length(fromCenter),0.0,1.25);',
+    /* monotonic optical spread with visibility */
+    '  float sizeK=(0.68+0.48*sqrt(clamp(uVisibility,0.0,1.0)))',
+    '    *uSizeScale;',
+    /* core + multi-scale veiling glare */
+    '  float invCore=1.0/(1.0+pow(dist*(22.0/sizeK),2.05));',
+    '  float pinpoint=exp(-dist*(26.0/sizeK))',
+    '    *(0.95+uFirstLight*1.15+uCrescent*0.32);',
+    '  float innerHalo=invCore*(0.52+uFirstLight*0.38);',
+    '  float veil=exp(-dist*(4.6/sizeK))*(0.32+uFirstLight*0.24)',
+    '    +exp(-dist*(1.75/sizeK))*(0.075+uFirstLight*0.055);',
+    /* organic diffraction glint, locked to the lens axis */
+    '  float rayEnv=organicRays(angle-axisAngle*0.28);',
+    '  float rayFall=exp(-dist*(6.2/sizeK))',
+    '    *smoothstep(0.005,0.030,dist);',
+    '  float glint=rayEnv*rayFall*(0.28+uFirstLight*0.46);',
+    /* anamorphic streak with chromatic dispersion */
+    '  float sY=abs(delta.y);float sX=abs(delta.x);',
+    '  float disp=0.0048*(0.62+offAxis*0.55);',
+    '  float streakR=exp(-sY*(128.0/sizeK))',
+    '    *exp(-abs(delta.x-disp)*(1.85/sizeK));',
+    '  float streakG=exp(-sY*(142.0/sizeK))',
+    '    *exp(-sX*(1.95/sizeK));',
+    '  float streakB=exp(-sY*(124.0/sizeK))',
+    '    *exp(-abs(delta.x+disp)*(2.05/sizeK));',
+    '  float streakWide=exp(-sY*(28.0/sizeK))',
+    '    *exp(-sX*(2.5/sizeK));',
+    '  float streakAmp=(0.58+uFirstLight*0.92)',
+    '    *smoothstep(0.0,0.14,uVisibility);',
+    '  vec3 coreCol=vec3(1.00,0.98,0.92);',
+    '  vec3 warmGold=vec3(1.00,0.78,0.42);',
+    '  vec3 deepAmber=vec3(0.98,0.54,0.20);',
+    '  vec3 haloTint=mix(deepAmber,warmGold,exp(-dist*4.2));',
+    '  haloTint=mix(haloTint,coreCol,exp(-dist*12.0));',
+    '  vec3 col=coreCol*pinpoint',
+    '    +haloTint*(innerHalo+veil+glint);',
+    '  vec3 dispStreak=vec3(streakR*1.06,streakG*0.96,',
+    '      streakB*0.88)*0.58',
+    '    +vec3(0.98,0.88,0.72)*streakWide*0.22;',
+    '  col+=dispStreak*streakAmp;',
+    /* internal glass ghosts along the optical axis */
+    '  vec2 axisVec=vec2(0.5)-uSunUv;',
+    '  float ghostFade=smoothstep(0.03,0.22,offAxis)',
+    '    *smoothstep(1.36,0.85,offAxis)',
+    '    *(0.55+uFirstLight*0.45);',
+    '  if(ghostFade>0.01){',
+    '    vec2 dispAxis=normalize(axisVec+vec2(1e-5))',
+    '      *0.0058*offAxis;',
+    '    vec2 g1Pos=uSunUv+axisVec*0.58;',
+    '    float g1=cinemaGhost(vUv,g1Pos,0.056*sizeK,uAspect,0.20);',
+    '    col+=vec3(1.00,0.82,0.52)*g1*0.068*ghostFade;',
+    '    vec2 g2Pos=uSunUv+axisVec*1.36;',
+    '    float g2R=cinemaGhost(vUv,g2Pos+dispAxis,0.086*sizeK,',
+    '      uAspect,0.30);',
+    '    float g2G=cinemaGhost(vUv,g2Pos,0.084*sizeK,uAspect,0.28);',
+    '    float g2B=cinemaGhost(vUv,g2Pos-dispAxis,0.082*sizeK,',
+    '      uAspect,0.32);',
+    '    col+=vec3(g2R*0.46,g2G*0.68,g2B*0.98)*0.064*ghostFade;',
+    '    vec2 g3Pos=uSunUv+axisVec*1.84;',
+    '    float g3=cinemaGhost(vUv,g3Pos,0.026*sizeK,uAspect,0.14);',
+    '    col+=vec3(1.00,0.90,0.72)*g3*0.082*ghostFade;}',
+    '  col*=uIntensity;',
+    /* filmic shoulder: brilliance without digital clipping */
+    '  col=col/(vec3(1.0)+col*0.32);',
+    '  float alpha=clamp(max(col.r,max(col.g,col.b)),0.0,1.0);',
+    '  if(alpha<0.001)discard;',
+    '  gl_FragColor=vec4(col,alpha);',
+    '}'].join('\n')});
+var flareQuad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),flareMat);
+flareQuad.frustumCulled=false;flareQuad.visible=false;
+flareScene.add(flareQuad);
+/* shared with bloom + auto-iris: sun visibility in frame,
+   fast vs iris-adapted tracking, first-light kiss */
+var sunVis=0,fastSunVis=0,irisAdaptedVis=0,irisKiss=0,
+    diamondPulse=0,flareIntensity=0,flareUvInit=false;
+var flareUv=new THREE.Vector2(0.5,0.5);
 var _v1=new THREE.Vector3(),_v2=new THREE.Vector3(),_v3=new THREE.Vector3();
-function updateFlare(){
-  var w=window.innerWidth,h=window.innerHeight;
+function updateFlare(dt){
   camera.getWorldDirection(_v1);
   _v2.copy(sunPos).sub(camera.position);
   var sunDist=_v2.length();_v2.normalize();
   var facing=_v1.dot(_v2);
-  if(facing<0.12){
-    sunGlow=0;
-    flareGlow.style.opacity=flareHalo.style.opacity=
-    flareVeil.style.opacity=flareSpikes.style.opacity=
-    flareStreak.style.opacity=flareStreakV.style.opacity=0;
-    ghostEls.forEach(function(el){el.style.opacity=0;});
-    return;
+  var occ=0,screenFade=0;
+  if(facing>=0.12){
+    /* occlusion: angle between sun and Earth-centre
+       directions vs Earth's angular radius (+ sun's own) */
+    _v3.copy(camera.position).multiplyScalar(-1);
+    var earthDist=_v3.length();_v3.normalize();
+    var ang=Math.acos(clamp(_v2.dot(_v3),-1,1));
+    var earthAng=Math.asin(clamp(R*1.02/Math.max(earthDist,R*1.05),0,1));
+    var sunAng=Math.atan(SUN_R/sunDist);
+    occ=smooth(earthAng-sunAng*0.9,earthAng+sunAng*1.15,ang);
+    var moonAng2=Math.asin(clamp(MOON_R/Math.max(
+      camera.position.distanceTo(moonPos),MOON_R*1.05),0,1));
+    var angMoon=Math.acos(clamp(_v2.dot(
+      _v1.copy(moonPos).sub(camera.position).normalize()),-1,1));
+    occ*=smooth(moonAng2-sunAng*0.9,moonAng2+sunAng*1.15,angMoon);
+    for(var pi=0;pi<PLANETS.length;pi++){
+      var pb=PLANETS[pi];
+      var pd=camera.position.distanceTo(pb.pos);
+      if(pd>sunDist)continue;
+      var pAng=Math.asin(clamp(pb.r/Math.max(pd,pb.r*1.05),0,1));
+      var aP=Math.acos(clamp(_v2.dot(
+        _v1.copy(pb.pos).sub(camera.position).normalize()),-1,1));
+      occ*=smooth(pAng-sunAng*0.9,pAng+sunAng*1.15,aP);
+      if(occ<=0.001)break;
+    }
+    _v1.copy(sunPos).project(camera);
+    var margin=Math.max(Math.abs(_v1.x)-1,Math.abs(_v1.y)-1);
+    screenFade=1-smooth(0,0.34,margin);
+    /* crescent anchor: slide from sun centre toward the
+       surviving sliver, away from Earth's centre, by the
+       occluded share of the sun's screen radius */
+    var aspect=camera.aspect;
+    var sunPx=(_v1.x*0.5+0.5)*aspect,sunPy=_v1.y*0.5+0.5;
+    _v3.set(0,0,0).project(camera);
+    if(_v3.z<1&&occ<0.999){
+      var ePx=(_v3.x*0.5+0.5)*aspect,ePy=_v3.y*0.5+0.5;
+      var dx=sunPx-ePx,dy=sunPy-ePy,dl=Math.hypot(dx,dy);
+      if(dl>1e-5){
+        var sunRadUv=(SUN_R/sunDist)/
+          Math.tan(camera.fov*Math.PI/360)/2;
+        var shift=sunRadUv*(1-occ)*0.75;
+        sunPx+=dx/dl*shift;sunPy+=dy/dl*shift;
+      }
+    }
+    var rawUvX=clamp(sunPx/aspect,-0.5,1.5);
+    var rawUvY=clamp(sunPy,-0.5,1.5);
+    if(!flareUvInit||occ<=0.0015){
+      flareUv.set(rawUvX,rawUvY);flareUvInit=true;
+    }else{
+      var uvAlpha=1-Math.exp(-26*Math.max(0.001,dt));
+      flareUv.x+=(rawUvX-flareUv.x)*uvAlpha;
+      flareUv.y+=(rawUvY-flareUv.y)*uvAlpha;
+    }
+  }else flareUvInit=false;
+  var vis=facing>=0.12?occ:0;
+  sunVis=vis*screenFade;
+  /* auto-iris: fast visibility vs slow adapted visibility;
+     their difference is the first-light exposure kiss */
+  var fastAlpha=1-Math.exp(-6*Math.max(0.001,dt));
+  var irisAlpha=1-Math.exp(-0.95*Math.max(0.001,dt));
+  fastSunVis+=(sunVis-fastSunVis)*fastAlpha;
+  irisAdaptedVis+=(sunVis-irisAdaptedVis)*irisAlpha;
+  irisKiss=Math.max(0,fastSunVis-irisAdaptedVis);
+  diamondPulse=Math.sin(Math.min(1,fastSunVis*1.9)*Math.PI);
+  /* from across the system the sun is a bright point, not
+     a screen-filling flare: gentle distance falloff */
+  var distFactor=clamp(1.08-smooth(150,520,sunDist)*0.38,0.62,1.08);
+  var target=vis>0.0015?
+    Math.pow(vis,0.60)*screenFade*distFactor*1.24:0;
+  if(vis<=0.0015)flareIntensity=0; /* clean shutoff */
+  else{
+    var k=target<flareIntensity?24:12;
+    flareIntensity+=(target-flareIntensity)*
+      (1-Math.exp(-k*Math.max(0.001,dt)));
   }
-  /* occlusion: angle between sun and Earth-centre directions
-     vs Earth's angular radius (+ sun's own radius) */
-  _v3.copy(camera.position).multiplyScalar(-1);
-  var earthDist=_v3.length();_v3.normalize();
-  var ang=Math.acos(clamp(_v2.dot(_v3),-1,1));
-  var earthAng=Math.asin(clamp(R*1.02/Math.max(earthDist,R*1.05),0,1));
-  var sunAng=Math.atan(SUN_R/sunDist);
-  var occ=smooth(earthAng-sunAng*0.9,earthAng+sunAng*1.15,ang);
-  var moonAng2=Math.asin(clamp(MOON_R/Math.max(
-    camera.position.distanceTo(moonPos),MOON_R*1.05),0,1));
-  var angMoon=Math.acos(clamp(_v2.dot(
-    _v1.copy(moonPos).sub(camera.position).normalize()),-1,1));
-  occ*=smooth(moonAng2-sunAng*0.9,moonAng2+sunAng*1.15,angMoon);
-  for(var pi=0;pi<PLANETS.length;pi++){
-    var pb=PLANETS[pi];
-    var pd=camera.position.distanceTo(pb.pos);
-    if(pd>sunDist)continue;
-    var pAng=Math.asin(clamp(pb.r/Math.max(pd,pb.r*1.05),0,1));
-    var aP=Math.acos(clamp(_v2.dot(
-      _v1.copy(pb.pos).sub(camera.position).normalize()),-1,1));
-    occ*=smooth(pAng-sunAng*0.9,pAng+sunAng*1.15,aP);
-    if(occ<=0.001)break;
-  }
-  _v1.copy(sunPos).project(camera);
-  var sx=(_v1.x*0.5+0.5)*w, sy=(-_v1.y*0.5+0.5)*h;
-  var offC=Math.hypot(sx-w/2,sy-h/2)/Math.max(w,h);
-  var edgeFade=clamp(1.25-offC*1.15,0,1);
-  var graze=Math.exp(-Math.pow((occ-0.45)/0.42,2)); /* limb bloom */
-  /* from across the solar system the sun is a bright point,
-     not a screen-filling flare: scale with its angular size */
-  var angScale=clamp(Math.pow(150/Math.max(sunDist,60),0.62),0.16,1);
-  /* clock mode is the sunrise stage, not a reason to
-     dim the lens -- it keeps nearly full flare */
-  var base=occ*edgeFade*angScale*(clockMode?0.88:1);
-  sunGlow=clamp(base*(0.40+graze),0,1.35);
-  var glowI=clamp(base*(0.72+1.05*graze),0,1);
-  var gs=(0.95+0.85*graze+0.30*occ)*(0.50+0.50*angScale);
-  flareGlow.style.transform='translate('+sx+'px,'+sy+'px) scale('+gs+')';
-  flareGlow.style.opacity=glowI;
-  flareVeil.style.transform='translate('+sx+'px,'+sy+'px)';
-  flareVeil.style.opacity=clamp(base*(0.34+0.62*graze),0,1);
-  flareHalo.style.transform='translate('+sx+'px,'+sy+'px) scale('+(0.9+0.6*occ)+')';
-  flareHalo.style.opacity=base*0.55;
-  flareSpikes.style.transform='translate('+sx+'px,'+sy+'px) scale('+
-    ((0.75+0.55*graze)*(0.5+0.5*angScale))+')';
-  flareSpikes.style.opacity=clamp(base*(0.30+0.75*graze),0,0.9);
-  var streakI=clamp(base*(0.50+1.10*graze),0,1);
-  flareStreak.style.transform='translate('+sx+'px,'+sy+'px) scale('+
-    (0.70+0.90*streakI)+',1)';
-  flareStreak.style.opacity=streakI*0.95;
-  flareStreakV.style.transform='translate('+sx+'px,'+sy+'px) scale(1,'+
-    (0.55+0.70*streakI)+')';
-  flareStreakV.style.opacity=streakI*0.65;
-  ghostEls.forEach(function(el,i){
-    var k=ghostCfg[i].k;
-    var gx=sx+(w/2-sx)*(1-k)*0.62, gy=sy+(h/2-sy)*(1-k)*0.62;
-    el.style.transform='translate('+gx+'px,'+gy+'px)';
-    el.style.opacity=base*0.38;
-  });
+  var firstLight=Math.sin(clamp(vis*1.85,0,1)*Math.PI);
+  var graze=Math.exp(-Math.pow((vis-0.45)/0.42,2));
+  flareMat.uniforms.uSunUv.value.copy(flareUv);
+  flareMat.uniforms.uAspect.value=camera.aspect;
+  flareMat.uniforms.uVisibility.value=vis;
+  flareMat.uniforms.uIntensity.value=flareIntensity;
+  flareMat.uniforms.uFirstLight.value=firstLight*firstLight;
+  flareMat.uniforms.uCrescent.value=graze;
+  flareMat.uniforms.uSizeScale.value=
+    clamp(Math.pow(160/Math.max(sunDist,60),0.32),0.42,1);
+  flareQuad.visible=vis>0.0015&&flareIntensity>0.001;
 }
 
 /* ================= camera & views =================
@@ -2800,12 +3004,20 @@ window.addEventListener('keydown',function(e){
    atmosphere limb, aurora and the brightest stars pass
    the threshold and halo; the rest of the frame is
    untouched, so the approved composition keeps its exact
-   colours. Performance is watched continuously: a device
+   colours. Parameter levels follow J-Cosmos: base
+   strength 0.34, threshold 0.86 (only true highlights --
+   sun core, atmosphere contact arc, aurora crest --
+   bloom), radius restraint via weighted upsample, and
+   strength breathing with sun visibility (diamond pulse
+   + first-light kiss) instead of a constant wash. The
+   composite also carries the auto-iris exposure: rich
+   night, a breath at first light, settled full sun.
+   Performance is watched continuously: a device
    that cannot hold frame rate first gets a smaller bloom
    chain, then no bloom, then a lower pixel ratio -- it
    degrades, it never stutters or crashes. */
-var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.78,
-  threshold:0.68,sceneRT:null,mips:[]};
+var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.34,
+  threshold:0.86,sceneRT:null,mips:[]};
 (function initBloom(){
   try{
     var gl2=!!(renderer.capabilities&&renderer.capabilities.isWebGL2);
@@ -2850,7 +3062,7 @@ var prefilterMat=fsMaterial([
   '  float lum=max(c.r,max(c.g,c.b));',
   /* soft knee: highlights ease into the bloom instead of
      popping across a hard threshold */
-  '  float knee=uThreshold*0.34;',
+  '  float knee=uThreshold*0.25;',
   '  float soft=clamp(lum-uThreshold+knee,0.0,2.0*knee);',
   '  soft=soft*soft/(4.0*knee+0.0001);',
   '  float contrib=max(soft,lum-uThreshold)/max(lum,0.0001);',
@@ -2892,33 +3104,27 @@ var upMat=fsMaterial([
   '  col+=texture2D(tDiffuse,vUv+vec2(-t.x,-t.y)).rgb;',
   '  col+=texture2D(tDiffuse,vUv+vec2(0.0,-t.y)).rgb*2.0;',
   '  col+=texture2D(tDiffuse,vUv+vec2( t.x,-t.y)).rgb;',
-  '  gl_FragColor=vec4(col/16.0,1.0);',
+  '  gl_FragColor=vec4(col/16.0*0.78,1.0);',
   '}'].join('\n'));
 upMat.transparent=true;upMat.blending=THREE.AdditiveBlending;
 var compositeMat=fsMaterial([
   'uniform sampler2D tDiffuse;uniform sampler2D tBloom;',
-  'uniform float uStrength;varying vec2 vUv;',
+  'uniform float uStrength;uniform float uExposure;',
+  'varying vec2 vUv;',
   'void main(){',
   '  vec3 scene=texture2D(tDiffuse,vUv).rgb;',
   '  vec3 bloom=texture2D(tBloom,vUv).rgb;',
-  /* anamorphic smear: the same halo stretched sideways,
-     the horizontal signature of a cinema lens */
-  '  vec3 streak=texture2D(tBloom,vUv+vec2(0.008,0.0)).rgb',
-  '             +texture2D(tBloom,vUv-vec2(0.008,0.0)).rgb;',
-  '  streak+=0.55*(texture2D(tBloom,vUv+vec2(0.020,0.0)).rgb',
-  '             +texture2D(tBloom,vUv-vec2(0.020,0.0)).rgb);',
-  '  streak+=0.28*(texture2D(tBloom,vUv+vec2(0.042,0.0)).rgb',
-  '             +texture2D(tBloom,vUv-vec2(0.042,0.0)).rgb);',
-  '  bloom+=streak*0.16;',
-  /* warm the halo a touch: scattered sunlight, not neon */
-  '  bloom*=vec3(1.07,0.95,0.82);',
-  '  vec3 col=scene+bloom*uStrength;',
-  /* gentle highlight rolloff so bloomed sun limb keeps
-     its gradient instead of clipping to flat white */
-  '  col=col/(1.0+max(col-vec3(1.0),vec3(0.0))*0.16);',
+  /* restrained halo only: the anamorphic streak and
+     veiling glare belong to the lens-flare overlay,
+     not smeared through the bloom a second time */
+  '  vec3 col=(scene+bloom*uStrength)*uExposure;',
+  /* gentle highlight rolloff so the bloomed sun limb
+     keeps its gradient instead of flat white */
+  '  col=col/(1.0+max(col-vec3(1.0),vec3(0.0))*0.18);',
   '  gl_FragColor=vec4(col,1.0);',
   '}'].join('\n'),
-  {tBloom:{value:null},uStrength:{value:BLOOM.strength}});
+  {tBloom:{value:null},uStrength:{value:BLOOM.strength},
+   uExposure:{value:1.06}});
 function makeRT(w,h,samples,depth){
   return new THREE.WebGLRenderTarget(Math.max(2,w),Math.max(2,h),{
     type:BLOOM.type,samples:samples||0,
@@ -2942,8 +3148,20 @@ function resizeBloom(){
   }
 }
 function renderFrame(){
+  /* auto-iris exposure (J-Cosmos curve): rich night limb,
+     first-light kiss, settled full sun; clock mode stops
+     down a touch further so the digits stay calm */
+  var exposure=1.06-irisAdaptedVis*0.14+irisKiss*0.12
+    -(clockMode?irisAdaptedVis*0.05:0);
+  renderer.toneMappingExposure=exposure;
   if(!BLOOM.enabled||!BLOOM.sceneRT){
-    renderer.render(scene,camera);return;
+    renderer.render(scene,camera);
+    if(flareQuad.visible){
+      renderer.autoClear=false;
+      renderer.render(flareScene,flareCam);
+      renderer.autoClear=true;
+    }
+    return;
   }
   renderer.setRenderTarget(BLOOM.sceneRT);
   renderer.render(scene,camera);
@@ -2973,12 +3191,18 @@ function renderFrame(){
   fsMesh.material=compositeMat;
   compositeMat.uniforms.tDiffuse.value=BLOOM.sceneRT.texture;
   compositeMat.uniforms.tBloom.value=BLOOM.mips[0].texture;
-  /* the halo breathes with the lens: quiet away from
-     the sun, swelling as it grazes the limb */
-  compositeMat.uniforms.uStrength.value=
-    BLOOM.strength*(0.70+0.78*sunGlow)*(clockMode?0.95:1);
+  /* halo breathes with the lens (J-Cosmos curve): quiet
+     away from the sun, swelling at the diamond graze */
+  compositeMat.uniforms.uStrength.value=BLOOM.strength*
+    (0.86+fastSunVis*0.22+diamondPulse*0.24+irisKiss*0.18);
+  compositeMat.uniforms.uExposure.value=exposure;
   renderer.setRenderTarget(null);
   renderer.render(fsScene,fsCam);
+  if(flareQuad.visible){
+    renderer.autoClear=false;
+    renderer.render(flareScene,flareCam);
+    renderer.autoClear=true;
+  }
 }
 /* sustained-slow-frame watchdog: two bad windows in a row
    step quality down one tier; never steps back up, so the
@@ -2988,7 +3212,8 @@ var qualityTier=0,perfAcc=0,perfCount=0,badWindows=0;
 var perfStart=performance.now()+4500;
 function stepDownQuality(){
   qualityTier++;
-  if(qualityTier===1){BLOOM.scale=0.34;resizeBloom();}
+  if(qualityTier===1){BLOOM.scale=0.34;resizeBloom();
+    auroraMat.uniforms.uDetail.value=0;}
   else if(qualityTier===2){BLOOM.enabled=false;}
   else if(qualityTier===3){
     renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.25));
@@ -3122,30 +3347,24 @@ function animate(){
 
   if(earthMat)earthMat.uniforms.uTime.value=elapsed*0.02;
   updateClouds(elapsed); /* cloud drift: days, not minutes */
-  auroraMats.forEach(function(m){m.uniforms.uTime.value=elapsed;});
+  auroraMat.uniforms.uTime.value=elapsed;
+  /* slow substorm breathing over the curtain base level */
+  auroraMat.uniforms.uIntensity.value=1.08*
+    (0.88+0.20*Math.pow(0.5+0.5*Math.sin(elapsed*0.14
+      +1.8*Math.sin(elapsed*0.043)),3));
   sunMat.uniforms.uTime.value=elapsed;
-  /* auto-exposure: the sunrise is the clock-mode stage,
-     so the camera stops down only a touch when facing
-     the sun -- enough to keep the digits calm in
-     the clear sky above the limb, never so much that
-     the classic composition goes dull */
-  camera.getWorldDirection(_v1);
-  var sunFacing=_v1.dot(_v2.copy(sunPos)
-    .sub(camera.position).normalize());
-  var targetExposure=clockMode
-    ?lerp(1.12,0.86,smooth(0.72,0.985,sunFacing)):1.12;
-  renderer.toneMappingExposure+=(targetExposure
-    -renderer.toneMappingExposure)*Math.min(1,dt*2.2);
-  var coronaDim=clockMode?0.88:1;
-  sunCore.material.opacity=0.95*coronaDim;
-  corona1.material.opacity=0.50*coronaDim;
+  /* exposure itself is the auto-iris in renderFrame,
+     driven by sun visibility from updateFlare */
+  var coronaDim=clockMode?0.92:1;
+  sunCore.material.opacity=0.80*coronaDim;
+  corona1.material.opacity=0.38*coronaDim;
   var pulse=1+0.02*Math.sin(elapsed*0.7);
   var camSunDist=camera.position.distanceTo(sunPos);
   var coronaS=clamp(430/Math.max(camSunDist,60),0.55,1);
   sunCore.scale.set(SUN_R*3.1*coronaS,SUN_R*3.1*coronaS,1);
   corona1.scale.set(SUN_R*6.2*pulse*coronaS,SUN_R*6.2*pulse*coronaS,1);
   corona2.scale.set(SUN_R*13*coronaS,SUN_R*13*coronaS,1);
-  corona2.material.opacity=0.16*(0.45+0.55*coronaS)*coronaDim;
+  corona2.material.opacity=0.12*(0.45+0.55*coronaS)*coronaDim;
   var distT=camera.position.distanceTo(target);
   /* widen the lens for the whole-system view (portrait
      especially), ease back to 42 for close work */
@@ -3160,7 +3379,7 @@ function animate(){
   if(SCR)driftClock();
   starMat.uniforms.uTime.value=elapsed;
   updateSky(dt);
-  updateFlare();
+  updateFlare(dt);
   monitorPerf(dtRaw);
   renderFrame();
 }
