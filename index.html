@@ -871,12 +871,12 @@ function updateClouds(elapsed){
   earthGroup.getWorldQuaternion(_q).invert();
   _sunLocal.copy(SUN_DIR).applyQuaternion(_q);
   cloudShells.forEach(function(m){
-    m.material.uniforms.uTime.value=elapsed*0.002;
+    m.material.uniforms.uTime.value=elapsed*0.0032;
     m.material.uniforms.uSunDir.value.copy(_sunLocal);
   });
-  /* deck drifts against the ground: one wrap in ~28 min,
-     far slower than the spin, just alive */
-  var off=(elapsed*0.0006)%1;
+  /* deck drifts against the ground: one wrap in ~15 min,
+     far slower than the spin, just visibly alive */
+  var off=(elapsed*0.0011)%1;
   [realClouds,realCloudShadow].forEach(function(m){
     m.material.uniforms.uSunDir.value.copy(SUN_DIR);
     m.material.uniforms.uOffset.value=off;
@@ -1085,7 +1085,12 @@ var atmoInner=new THREE.Mesh(new THREE.SphereGeometry(R*1.10,72,48),
   atmoMaterial(0.46,0.026));
 atmoInner.renderOrder=6;scene.add(atmoInner);
 
-/* ---- aurora as chaos, not drapery: real aurora is a
+/* ---- aurora as chaos, not drapery (livelier pass:
+   faster oval warp and folds, fold/burst/knot patterns
+   travelling along the arc so bright knots visibly move,
+   more frequent and stronger local bursts, quicker ray
+   streaming and dance -- same irregular chaos, same low
+   pale grey-green, never neon): real aurora is a
    turbulent plasma phenomenon -- arcs split, kink,
    collapse and flare locally, never a tidy oval of
    nested rings. So nothing here is periodic or evenly
@@ -1206,22 +1211,34 @@ var auroraMat=new THREE.ShaderMaterial({
     'float ovalWarpAt(vec2 circ,float seed,float hemi,',
     '    float speed,float t){',
     '  float w=fbm3(vec3(circ*1.08,',
-    '    hemi*2.7+seed*0.16+t*0.0049));',
+    '    hemi*2.7+seed*0.16+t*0.0086));',
     '  float w2=noise3(vec3(circ*2.35,',
-    '    seed*0.83-t*0.0081*speed));',
-    '  return clamp((w-0.5)*2.2,-1.25,1.25)*0.068',
-    '    +(w2-0.5)*0.046;}',
+    '    seed*0.83-t*0.0145*speed));',
+    '  return clamp((w-0.5)*2.2,-1.25,1.25)*0.084',
+    '    +(w2-0.5)*0.058;}',
     /* folds: two noise scales, top sampling an earlier
        moment so the drapery shears and trails */
     'float foldAt(vec2 circ,float v,float seed,float speed,',
     '    float t,float surge,float veil){',
-    '  float lagT=v*(2.6+1.8*speed);',
-    '  float f=fbm3(vec3(circ*2.15,',
-    '    seed+(t-lagT)*0.026*speed));',
-    '  float f2=noise3(vec3(circ*4.7,',
-    '    seed*1.37-(t-lagT*0.7)*0.037*speed));',
-    '  return ((f-0.5)*0.115+(f2-0.5)*0.036)',
-    '    *(0.42+0.88*v)*(1.0+0.55*surge)*(1.0-0.5*veil);}',
+    /* fold pattern travels along the arc (direction and
+       pace vary by layer), so waves visibly propagate
+       through the curtain instead of merely morphing */
+    '  float dirS=fract(seed*0.618)>0.5?1.0:-1.0;',
+    '  float trav=dirS*t*0.055*speed;',
+    '  float ct=cos(trav),st=sin(trav);',
+    '  vec2 circT=vec2(ct*circ.x-st*circ.y,',
+    '    st*circ.x+ct*circ.y);',
+    '  float trav2=dirS*t*0.020*speed;',
+    '  float c2=cos(trav2),s2=sin(trav2);',
+    '  vec2 circS=vec2(c2*circ.x-s2*circ.y,',
+    '    s2*circ.x+c2*circ.y);',
+    '  float lagT=v*(2.2+1.5*speed);',
+    '  float f=fbm3(vec3(circS*2.15,',
+    '    seed+(t-lagT)*0.046*speed));',
+    '  float f2=noise3(vec3(circT*4.7,',
+    '    seed*1.37-(t-lagT*0.7)*0.066*speed));',
+    '  return ((f-0.5)*0.148+(f2-0.5)*0.048)',
+    '    *(0.42+0.88*v)*(1.0+0.85*surge)*(1.0-0.5*veil);}',
     'void main(){',
     '  float u=aData.x;float v=aData.y;',
     '  float seed=aData.z;float hemi=aData.w;',
@@ -1233,9 +1250,9 @@ var auroraMat=new THREE.ShaderMaterial({
     '  vWeight=aMisc.y;vSpeed=speed;',
     /* surge: a slow noise crest, never a period -- most
        of the time nothing, sometimes a long brightening */
-    '  float surgeN=noise3(vec3(t*0.0073+seed*0.37,',
+    '  float surgeN=noise3(vec3(t*0.0125+seed*0.37,',
     '    hemi*4.1+seed*0.19,seed*0.53));',
-    '  float surge=pow(smoothstep(0.56,0.90,surgeN),1.6);',
+    '  float surge=pow(smoothstep(0.52,0.88,surgeN),1.5);',
     '  vSurge=surge;',
     /* magnetic local time from world orientation */
     '  vec3 wDir=normalize(mat3(modelMatrix)*aDir);',
@@ -1250,18 +1267,23 @@ var auroraMat=new THREE.ShaderMaterial({
     /* presence: where the arc exists at all. Two scales
        so segment ends are ragged, not smooth blobs. */
     '  float segN=noise3(vec3(circ*1.32,',
-    '    seed*0.71+t*0.0105*speed));',
+    '    seed*0.71+t*0.018*speed));',
     '  float segN2=noise3(vec3(circ*2.9,',
-    '    seed*1.93-t*0.0147*speed));',
+    '    seed*1.93-t*0.025*speed));',
     '  float presence=pow(smoothstep(0.30,0.70,',
-    '    segN*0.65+segN2*0.35),1.55);',
+    '    segN*0.65+segN2*0.35),1.38);',
     '  vPresence=presence;',
     /* local bursts: rare bright knots that also throw
        the curtain higher, fed by presence and surge */
-    '  float burstN=noise3(vec3(circ*2.45,',
-    '    seed*2.31-t*0.0163*speed));',
-    '  float burst=pow(smoothstep(0.60,0.93,burstN),2.0)',
-    '    *(0.30+0.70*presence+0.55*surge);',
+    '  float bDir=fract(seed*0.377)>0.5?1.0:-1.0;',
+    '  float bTrav=bDir*t*0.042*speed;',
+    '  float bc=cos(bTrav),bs=sin(bTrav);',
+    '  vec2 circB=vec2(bc*circ.x-bs*circ.y,',
+    '    bs*circ.x+bc*circ.y);',
+    '  float burstN=noise3(vec3(circB*2.45,',
+    '    seed*2.31-t*0.029*speed));',
+    '  float burst=pow(smoothstep(0.54,0.92,burstN),1.7)',
+    '    *(0.35+0.78*presence+0.72*surge);',
     '  vBurst=burst;',
     '  float warp=ovalWarpAt(circ,seed,hemi,speed,t)*warpAmp;',
     '  float fold=foldAt(circ,v,seed,speed,t,surge,veil);',
@@ -1273,21 +1295,21 @@ var auroraMat=new THREE.ShaderMaterial({
     /* height: collapsed to nothing inside the gaps,
        uneven along the arc, spiking only in bursts */
     '  float hN=noise3(vec3(circ*3.05,',
-    '    seed*1.29-t*0.019*speed));',
+    '    seed*1.29-t*0.033*speed));',
     '  float hN2=noise3(vec3(circ*6.3,',
-    '    seed*2.17+t*0.027*speed));',
+    '    seed*2.17+t*0.047*speed));',
     '  float hVar=(0.04+1.35*pow(presence,0.75))',
     '    *(0.42+1.05*hN)*(0.72+0.55*hN2);',
-    '  hVar+=burst*0.85+surge*0.22*presence;',
-    '  hVar=min(hVar,2.1);',
+    '  hVar+=burst*1.08+surge*0.30*presence;',
+    '  hVar=min(hVar,2.35);',
     '  float alt=mix(1.010+v*aMisc.x*hVar,',
     '    1.0+abs(aMisc.x)+warp*0.10,veil);',
     '  vec3 p=aDir*(uRadius*alt)',
     '    +aTan*(dColat*uRadius*alt);',
     /* longitudinal drift, top trailing */
     '  float swayN=noise3(vec3(circ*3.6,',
-    '    seed*0.97+(t-v*2.2)*0.021*speed));',
-    '  p+=aLon*((swayN-0.5)*0.017*v*uRadius);',
+    '    seed*0.97+(t-v*2.2)*0.037*speed));',
+    '  p+=aLon*((swayN-0.5)*0.025*v*uRadius);',
     '  vec3 n=normalize(mix(aTan-aLon*dwave,aDir,veil));',
     '  vNormalW=normalize(mat3(modelMatrix)*n);',
     '  vec4 w=modelMatrix*vec4(p,1.0);',
@@ -1312,19 +1334,24 @@ var auroraMat=new THREE.ShaderMaterial({
     /* patchiness at three scales: dark holes eaten into
        the arc, bright knots, fine breakup that grows
        with height so the upper curtain frays apart */
+    '  float kDir=fract(vSeed*0.377)>0.5?1.0:-1.0;',
+    '  float kTrav=kDir*t*0.042*vSpeed;',
+    '  float kc=cos(kTrav),ks=sin(kTrav);',
+    '  vec2 circK=vec2(kc*circ.x-ks*circ.y,',
+    '    ks*circ.x+kc*circ.y);',
     '  float holeN=noise3(vec3(circ*4.4,',
-    '    vSeed*2.63+t*0.016*vSpeed));',
+    '    vSeed*2.63+t*0.028*vSpeed));',
     '  float holes=mix(0.14,1.0,smoothstep(0.28,0.60,holeN));',
-    '  float knotN=noise3(vec3(circ*3.7,',
-    '    vSeed*3.11-t*0.020*vSpeed));',
-    '  float knots=pow(smoothstep(0.55,0.95,knotN),2.0)*1.7;',
+    '  float knotN=noise3(vec3(circK*3.7,',
+    '    vSeed*3.11-t*0.036*vSpeed));',
+    '  float knots=pow(smoothstep(0.51,0.94,knotN),1.8)*2.0;',
     '  float breakN=noise3(vec3(circ*6.8,',
-    '    v*1.6+vSeed*1.71-t*0.024*vSpeed));',
+    '    v*1.6+vSeed*1.71-t*0.042*vSpeed));',
     '  float breakup=mix(1.0,',
     '    mix(0.16,1.0,smoothstep(0.32,0.58,breakN)),',
     '    smoothstep(0.12,0.75,v));',
     '  float arcPatch=(pow(vPresence,1.25)*1.90',
-    '    +vBurst*1.25+knots*(0.25+0.75*vPresence))',
+    '    +vBurst*1.5+knots*(0.25+0.75*vPresence))',
     '    *holes*breakup;',
     '  arcPatch*=mix(1.0,0.35+0.65*vPresence,veil);',
     /* rays: density and tilt wander along the arc, so
@@ -1333,38 +1360,38 @@ var auroraMat=new THREE.ShaderMaterial({
        coordinate itself is warped, stretching and
        compressing ray spacing irregularly */
     '  float densN=noise3(vec3(circ*2.6,',
-    '    vSeed*4.03+t*0.012*vSpeed));',
+    '    vSeed*4.03+t*0.021*vSpeed));',
     '  float tiltN=noise3(vec3(circ*1.9,',
-    '    vSeed*0.61-t*0.009*vSpeed));',
-    '  float lean=u+v*(tiltN-0.5)*0.55+(holeN-0.5)*0.38;',
+    '    vSeed*0.61-t*0.016*vSpeed));',
+    '  float lean=u+v*(tiltN-0.5)*0.72+(holeN-0.5)*0.46;',
     '  vec2 lc=vec2(cos(lean),sin(lean));',
     '  float rayA=noise3(vec3(lc*13.0,',
-    '    vSeed+v*0.5-t*0.052*vSpeed));',
+    '    vSeed+v*0.5-t*0.092*vSpeed));',
     '  float rayB=noise3(vec3(lc*29.0,',
-    '    vSeed*1.73+v*0.85+t*0.038*vSpeed));',
+    '    vSeed*1.73+v*0.85+t*0.068*vSpeed));',
     '  float rayMix=smoothstep(0.38,0.68,densN);',
     '  float rays=mix(0.55+0.78*pow(rayA,1.7),',
     '    0.34+1.28*pow(rayB,2.0),rayMix);',
     '  if(uDetail>0.8){',
     '    float rayC=noise3(vec3(lc*47.0,',
-    '      vSeed*2.9+v*1.2-t*0.060*vSpeed));',
+    '      vSeed*2.9+v*1.2-t*0.105*vSpeed));',
     '    rays+=0.22*pow(rayC,2.4)*rayMix;}',
     '  rays*=0.30+1.05*smoothstep(0.28,0.72,densN);',
     /* brightness streaming upward, speed varying by patch */
-    '  float streamN=noise3(vec3(circ*5.5,',
-    '    v*2.2-t*(0.10+0.11*densN)*vSpeed+vSeed));',
-    '  rays*=0.82+0.38*streamN;',
+    '  float streamN=noise3(vec3(circK*5.5,',
+    '    v*2.2-t*(0.18+0.19*densN)*vSpeed+vSeed));',
+    '  rays*=0.76+0.52*streamN;',
     '  rays=mix(rays,0.70+0.30*rays,veil);',
     /* bright lower border wandering in height, body
        decay rate varying along the arc, crown dissolving
        well before the top edge; veils fade at both
        colatitude edges */
     '  float floorN=noise3(vec3(circ*2.8,',
-    '    vSeed*1.47+t*0.013*vSpeed));',
+    '    vSeed*1.47+t*0.023*vSpeed));',
     '  float floorV=0.05+0.11*floorN;',
     '  float lowerFloor=exp(-pow((v-floorV)/0.11,2.0))*0.60;',
     '  float decay=0.95+1.5*noise3(vec3(circ*3.3,',
-    '    vSeed*2.03-t*0.011*vSpeed));',
+    '    vSeed*2.03-t*0.019*vSpeed));',
     '  float bodyFade=smoothstep(0.0,0.09,v)',
     '    *(exp(-v*decay)*0.85+pow(max(0.0,1.0-v),2.8)*0.40);',
     '  float profile=(bodyFade+lowerFloor)',
@@ -1401,9 +1428,9 @@ var auroraMat=new THREE.ShaderMaterial({
     '  volume*=mix(0.34,1.0,smoothstep(0.015,0.20,facing));',
     '  volume=mix(volume,0.85+0.30*facing,veil);',
     /* aperiodic breathing from noise, surge bloom */
-    '  float danceN=noise3(vec3(t*0.045+vSeed*0.83,',
+    '  float danceN=noise3(vec3(t*0.078+vSeed*0.83,',
     '    vHemi*2.9,vSeed));',
-    '  float dance=(0.82+0.38*danceN)*(1.0+0.55*vSurge);',
+    '  float dance=(0.76+0.52*danceN)*(1.0+0.78*vSurge);',
     '  float glow=profile*arcPatch*rays*nightVis',
     '    *midnightBoost*volume*weight*uIntensity',
     '    *dance*1.55;',
@@ -2480,8 +2507,11 @@ function updateFlare(dt){
    shot is not over at a sliver of disc: the sun rises
    from nothing to the full disc clear of the limb and
    on up a further gap, light fully spread, and only
-   then hands over, still rising. Nothing jump-cuts
-   and nothing fights the hand: any touch takes the
+   then hands over, still rising. When any viewpoint's
+   performance ends the camera roams on exploring
+   instead of parking, and the page itself opens on
+   the sunrise performance. Nothing jump-cuts and
+   nothing fights the hand: any operation takes the
    camera over instantly. */
 var target=new THREE.Vector3(0,0,0);
 var camUp=new THREE.Vector3(0,1,0);
@@ -2491,6 +2521,7 @@ var prevFollowPos=new THREE.Vector3();
 var currentView='sunrise';
 var viewPristine=true;   /* untouched composed shot: the director holds it */
 var idleShot=null;
+var roam=null;        /* auto-roam state after a performance */
 var viewShotT=0;         /* seconds into the dwelling authored shot */
 var sunriseU=0;          /* current emergence, for clock-mode continuity */
 var driftT=0;            /* seconds since the micro-drift last re-anchored */
@@ -2692,23 +2723,24 @@ function inverseSunriseTimeline(u){
 }
 /* dwelling in the 日出 view: 56 seconds for the full
    reveal -- nothing, first light, whole disc clear,
-   hanging a gap above the limb -- and then the
-   performance simply continues: the sun keeps
-   climbing into morning, its rise easing over
-   minutes but never reaching zero, the camera
-   gliding with it; it never freezes and never loops
-   back to darkness. Re-entering the view starts
-   again from nothing. */
+   hanging a gap above the limb, still rising -- and
+   then, instead of parking on the composition, the
+   camera hands over on the motion to the auto-roam
+   and wanders on around the limb into morning. It
+   never freezes and never loops back to darkness.
+   Re-entering the view starts again from nothing. */
 function sunriseDwellU(t){
   if(t<=56)return sunriseTimeline(t/56);
   var x=t-56;
   return 0.95+0.40*(1-Math.exp(-x/30))+0.000015*x;
 }
-/* dwelling in the 極光 view: the grazing glide along the
-   oval, out and back on a slow 210-second breath,
-   starting from the composed middle framing */
+/* dwelling in the 極光 view: one authored grazing glide
+   across the oval (46 s including the flight in), the
+   gentler 0.14 shotEase spine keeping it travelling at
+   both ends; when the glide is done the camera does not
+   park -- it hands over to the auto-roam below */
 function auroraDwellT(t){
-  return 0.5+0.5*Math.sin(2*Math.PI*t/210);
+  return lerp(0.06,0.94,shotEase(clamp(t/46,0,1),0.14));
 }
 /* a whisper of handheld cinema laid over an authored
    pose: sub-degree arc and elevation sway, a dolly
@@ -3004,17 +3036,102 @@ function planetPose(b){
     b.pos.clone(),ECL_N.clone(),b.group||null,b.r),
     performance.now()/1000,0.35,0.008,0.3);
 }
+/* ---- every viewpoint is an authored performance, then
+   a roam. Each shot below runs on viewShotT from the
+   moment the view is chosen -- through the flight in,
+   so arrival lands mid-performance, already moving --
+   for its VIEW_DUR seconds, still travelling at the
+   end; the animate loop then hands the camera, on the
+   motion, to the auto-roam (startRoam below), which
+   wanders on exploring until the hand takes over.
+   No viewpoint is a surveillance camera. ---- */
+var VIEW_DUR={sunrise:56,aurora:46,earth:36,moon:34,
+  wide:40,solar:44};
+/* 地球: opens on the familiar three-quarter disc, then
+   arcs toward the terminator while dollying in and
+   lengthening the lens, so the light rakes lower and
+   the night edge with its cities and aurora enters */
+function earthShotPose(p){
+  var e=shotEase(clamp(p,0,1));
+  var az=lerp(-0.42,0.95,e);
+  var elev=lerp(0.36,0.10,e)+0.05*Math.sin(p*Math.PI);
+  var dir=SUN_DIR.clone()
+    .multiplyScalar(Math.cos(elev)*Math.cos(az))
+    .addScaledVector(perpSide,Math.cos(elev)*Math.sin(az))
+    .addScaledVector(perpUp,Math.sin(elev)).normalize();
+  var dist=frameDist(lerp(5.7,4.45,e)
+    -0.25*Math.sin(p*Math.PI));
+  var tgt=perpSide.clone().multiplyScalar(-0.18+0.36*e)
+    .addScaledVector(perpUp,0.10-0.16*e)
+    .multiplyScalar(R);
+  return pose(dir.multiplyScalar(dist),tgt,perpUp.clone(),
+    null,R,lerp(45,38.5,e));
+}
+/* 月球: a slow arc around the moon, phase sweeping as
+   the camera travels, dollying in on the terminator */
+function moonShotPose(p){
+  var e=shotEase(clamp(p,0,1));
+  var dir=moonPos.clone().normalize().multiplyScalar(0.78)
+    .addScaledVector(SUN_DIR,0.48)
+    .addScaledVector(UP_Y,0.24).normalize();
+  dir.applyAxisAngle(UP_Y,lerp(-0.38,0.44,e));
+  dir.addScaledVector(UP_Y,lerp(0.10,-0.06,e)).normalize();
+  var tgt=moonPos.clone()
+    .addScaledVector(SUN_DIR,0.09*(1-e));
+  return pose(moonPos.clone().addScaledVector(dir,
+      frameDist(lerp(3.0,2.2,e))),
+    tgt,UP_Y.clone(),moonObj,MOON_R,lerp(45,39,e));
+}
+/* 全景: backlit wide shot arcing around Earth while
+   pushing in, aim drifting from the sunward limb
+   toward the Earth-Moon pair crossing the frame */
+function wideShotPose(p){
+  var e=shotEase(clamp(p,0,1));
+  var dir=SUN_DIR.clone().multiplyScalar(-0.86)
+    .addScaledVector(perpSide,0.50)
+    .addScaledVector(UP_Y,0.14).normalize();
+  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  /* portrait: pull toward the anti-sun axis -- a backlit
+     wide shot with Earth centred, sun at its limb and
+     the moon crossing the frame on its orbit */
+  var b=clamp((1.15-a)/0.7,0,1)*0.62;
+  dir.multiplyScalar(1-b).addScaledVector(SUN_DIR,-b)
+    .normalize();
+  dir.applyAxisAngle(UP_Y,lerp(-0.30,0.34,e));
+  var dist=lerp(frameDist(a>=1.15?16.6:16.2),
+    frameDist(a>=1.15?12.8:13.4),e);
+  var tgt=SUN_DIR.clone().multiplyScalar(3.0*(1-b))
+    .lerp(moonPos.clone().multiplyScalar(0.25),e*0.7);
+  return pose(dir.multiplyScalar(dist),tgt,UP_Y.clone(),
+    null,R,lerp(46,40,e));
+}
+/* 太陽系: a slow orbital arc over the ecliptic, easing
+   down toward the plane while the whole system grows */
+function solarShotPose(p){
+  var e=shotEase(clamp(p,0,1));
+  var dir=ECL_E1.clone().multiplyScalar(0.52)
+    .addScaledVector(ECL_N,0.78).addScaledVector(ECL_E2,0.34)
+    .normalize();
+  dir.applyAxisAngle(ECL_N,lerp(-0.20,0.24,e));
+  dir.addScaledVector(ECL_N,lerp(0.10,-0.14,e)).normalize();
+  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var base=a>=1.15?1020
+    :clamp(1020*Math.pow(1.15/Math.max(a,0.42),0.95),
+      1020,2280);
+  return pose(sunPos.clone()
+      .addScaledVector(dir,base*lerp(1.12,0.86,e)),
+    sunPos.clone(),ECL_N.clone(),null,SUN_R);
+}
 var VIEWS={
   /* every destination is already moving when the
      camera arrives, so arrival flows straight into
      the dwelling shot with no freeze between: the
-     sunrise reveal and the aurora glide run on
-     viewShotT through the flight and on into the
-     dwell (arrival is pre-dawn, the sun wholly below
-     the limb, the reveal still to come; reduced
-     motion keeps the composed segment, still), and
-     the other viewpoints breathe with the micro-pose
-     sway until the dwelling drift takes over */
+     authored performances run on viewShotT through
+     the flight and on into the dwell (arrival at the
+     sunrise is pre-dawn, the sun wholly below the
+     limb, the reveal still to come; reduced motion
+     keeps the composed segment, still), and when a
+     performance ends the auto-roam takes over */
   sunrise:function(){
     if(REDUCED)return sunriseShotPose(0.44,false);
     return microPose(
@@ -3025,45 +3142,17 @@ var VIEWS={
       auroraShotPose(auroraDwellT(viewShotT),false),
       viewShotT,0.5,0.01,0.35);},
   earth:function(){
-    var dir=SUN_DIR.clone().multiplyScalar(0.84)
-      .addScaledVector(perpUp,0.34).addScaledVector(perpSide,-0.38).normalize();
-    return microPose(pose(dir.multiplyScalar(frameDist(5.05)),
-      new THREE.Vector3(0,0,0)),
-      performance.now()/1000,0.35,0.008,0.3);
-  },
+    return microPose(earthShotPose(viewShotT/VIEW_DUR.earth),
+      viewShotT,0.35,0.008,0.3);},
   moon:function(){
-    var dir=moonPos.clone().normalize().multiplyScalar(0.78)
-      .addScaledVector(SUN_DIR,0.48).addScaledVector(UP_Y,0.24).normalize();
-    return microPose(pose(moonPos.clone()
-      .addScaledVector(dir,frameDist(2.45)),
-      moonPos.clone(),UP_Y.clone(),moonObj,MOON_R),
-      performance.now()/1000,0.35,0.008,0.3);
-  },
-  solar:function(){
-    var dir=ECL_E1.clone().multiplyScalar(0.52)
-      .addScaledVector(ECL_N,0.78).addScaledVector(ECL_E2,0.34)
-      .normalize();
-    var a=window.innerWidth/Math.max(window.innerHeight,1);
-    var dist=a>=1.15?1020:clamp(1020*Math.pow(1.15/Math.max(a,0.42),0.95),1020,2280);
-    return microPose(pose(sunPos.clone()
-      .addScaledVector(dir,dist),
-      sunPos.clone(),ECL_N.clone(),null,SUN_R),
-      performance.now()/1000,0.35,0.008,0.3);
-  },
+    return microPose(moonShotPose(viewShotT/VIEW_DUR.moon),
+      viewShotT,0.35,0.008,0.3);},
   wide:function(){
-    var dir=SUN_DIR.clone().multiplyScalar(-0.86)
-      .addScaledVector(perpSide,0.50).addScaledVector(UP_Y,0.14).normalize();
-    var a=window.innerWidth/Math.max(window.innerHeight,1);
-    /* portrait: pull toward the anti-sun axis — a backlit
-       wide shot with Earth centred, sun at its limb and
-       the moon crossing the frame on its orbit */
-    var b=clamp((1.15-a)/0.7,0,1)*0.62;
-    dir.multiplyScalar(1-b).addScaledVector(SUN_DIR,-b).normalize();
-    var tgt=SUN_DIR.clone().multiplyScalar(3.0*(1-b));
-    return microPose(pose(dir.multiplyScalar(
-      frameDist(a>=1.15?14.2:15.5)),tgt),
-      performance.now()/1000,0.35,0.008,0.3);
-  }
+    return microPose(wideShotPose(viewShotT/VIEW_DUR.wide),
+      viewShotT,0.35,0.008,0.3);},
+  solar:function(){
+    return microPose(solarShotPose(viewShotT/VIEW_DUR.solar),
+      viewShotT,0.35,0.008,0.3);}
 };
 var barBtns=barEl
   ?[].slice.call(barEl.querySelectorAll('button')):[];
@@ -3327,7 +3416,7 @@ function clockStartShot(entry,opts){
     seed:Math.random(),lastPose:null};
   currentView=entry.anchor==='earth'?'earth':'planet';
   clockActiveName=entry.active;
-  followObj=null;fly=null;el.style.filter='';
+  followObj=null;fly=null;roam=null;el.style.filter='';
 }
 function updateClockTour(dt){
   if(!clockMode||!clockTour||pointers.size>0)return;
@@ -3498,7 +3587,8 @@ function exitClockMode(stay){
       followObj=last.followObj;followR=last.followR;
       followObj.getWorldPosition(prevFollowPos);
     }
-    viewPristine=false;idleShot=null;driftT=0;
+    viewPristine=false;idleShot=null;driftT=0;roam=null;
+    lastInteract=performance.now();
     setActive(clockActiveName);wakeUI();
   }
 }
@@ -3512,6 +3602,7 @@ function goView(name,instant){
   var fn=VIEWS[name];if(!fn)return;
   setActive(name);currentView=name;
   viewPristine=true;idleShot=null;viewShotT=0;driftT=0;
+  roam=null;
   if(name==='sunrise')sunriseU=0;
   lastInteract=performance.now();wakeUI();
   if(name==='solar'||name==='moon'){
@@ -3537,7 +3628,7 @@ function goPlanet(id){
   var b=bodies[id];if(!b)return;
   if(clockMode)exitClockMode(false);
   wakeUI();lastInteract=performance.now();
-  viewPristine=false;idleShot=null;driftT=0;
+  viewPristine=false;idleShot=null;driftT=0;roam=null;
   if(id==='earth'){goView('earth');}
   else if(id==='sun'){
     setActive('solar');currentView='planet';
@@ -3697,6 +3788,128 @@ function applyDrift(dt){
   target.add(_driftShift);camera.position.add(_driftShift);
 }
 
+/* ---- auto-roam: when a viewpoint's authored
+   performance ends, the camera does not park on the
+   composition -- it roams on, exploring, the way
+   J-Cosmos's AutoRoam wanders. The roam inherits the
+   outgoing shot's tracked velocity, so the handover
+   is a continuation, not a stop and restart; its
+   azimuth keeps travelling (speed breathing on
+   incommensurate periods, occasionally easing almost
+   to a hover before gathering again), elevation and
+   distance wander inside per-view bounds on slow
+   springs, the lens breathes a few degrees, and the
+   aim parallaxes gently. Rates are low-passed with a
+   several-second time constant, so every change of
+   mind is a cinematic glide. Any real operation --
+   drag, pinch, wheel, keys, a view button, clock
+   mode -- takes the camera over instantly; left
+   alone again for a while after a takeover, the
+   roam quietly resumes from wherever the hand left
+   the frame. ---- */
+var ROAM_CFG={
+  sunrise:{az:0.30,elev:16,lo:0.82,hi:1.45},
+  aurora:{az:0.38,elev:18,lo:0.85,hi:1.50},
+  earth:{az:0.50,elev:24,lo:0.62,hi:1.50},
+  moon:{az:0.60,elev:26,lo:0.55,hi:1.60},
+  wide:{az:0.34,elev:20,lo:0.60,hi:1.55},
+  solar:{az:0.14,elev:18,lo:0.55,hi:1.35},
+  planet:{az:0.55,elev:24,lo:0.60,hi:1.60}
+};
+var _roamOff=new THREE.Vector3(),_roamRight=new THREE.Vector3(),
+    _roamElevDir=new THREE.Vector3(),_roamVel=new THREE.Vector3(),
+    _roamShift=new THREE.Vector3();
+function startRoam(){
+  var cfg=ROAM_CFG[currentView]||ROAM_CFG.earth;
+  _roamOff.copy(camera.position).sub(target);
+  var dist=Math.max(_roamOff.length(),0.0001);
+  _roamRight.crossVectors(camUp,_roamOff);
+  if(_roamRight.lengthSq()<1e-8)_roamRight.set(1,0,0);
+  _roamRight.normalize();
+  _roamElevDir.crossVectors(_roamRight,_roamOff)
+    .normalize();
+  /* inherit the outgoing shot's momentum, decomposed
+     into azimuth / elevation / dolly rates */
+  _roamVel.copy(camVelPos).sub(camVelTarget);
+  var az0=clamp(_roamVel.dot(_roamRight)/dist,
+    -1.6*DEG,1.6*DEG);
+  var el0=clamp(_roamVel.dot(_roamElevDir)/dist,
+    -0.8*DEG,0.8*DEG);
+  var do0=clamp(_roamVel.dot(_roamOff)/dist/dist,
+    -0.02,0.02);
+  var sign=Math.abs(az0)>0.03*DEG?(az0>0?1:-1)
+    :(Math.random()<0.5?-1:1);
+  roam={cfg:cfg,t:0,anchorDist:dist,
+    anchorFov:desiredFov!==null?desiredFov:houseFov(),
+    baseAz:sign*cfg.az*DEG,
+    azRate:az0,elevRate:el0,dollyRate:do0,rollRate:0,
+    elevAngle:0,
+    p1:Math.random()*6.28,p2:Math.random()*6.28,
+    p3:Math.random()*6.28,p4:Math.random()*6.28,
+    p5:Math.random()*6.28,p6:Math.random()*6.28};
+}
+function applyRoam(dt){
+  if(!roam)return;
+  var cfg=roam.cfg;roam.t+=dt;var t=roam.t;
+  _roamOff.copy(camera.position).sub(target);
+  var dist=Math.max(_roamOff.length(),0.0001);
+  /* wander targets: azimuth speed breathes, elevation
+     and log-distance spring toward slowly travelling
+     goals inside the view's bounds */
+  var azT=roam.baseAz*(0.62+0.38*Math.sin(t/47+roam.p1)
+    +0.22*Math.sin(t/19+roam.p2));
+  var elevT=cfg.elev*DEG/34*Math.sin(t/53+roam.p3)
+    -roam.elevAngle*0.035;
+  var logLo=Math.log(cfg.lo),logHi=Math.log(cfg.hi);
+  var desLog=(logLo+logHi)/2
+    +(logHi-logLo)/2*0.85*Math.sin(t/83+roam.p4);
+  var dollyT=clamp((desLog-Math.log(dist/roam.anchorDist))/28,
+    -0.012,0.012)+0.0035*Math.sin(t/61+roam.p5);
+  var rollT=0.10*DEG*Math.sin(t/71+roam.p6);
+  /* momentum: rates ease toward their targets over
+     seconds, never step */
+  var k=1-Math.exp(-dt/7);
+  roam.azRate+=(azT-roam.azRate)*k;
+  roam.elevRate+=(elevT-roam.elevRate)*k;
+  roam.dollyRate+=(dollyT-roam.dollyRate)*k;
+  roam.rollRate+=(rollT-roam.rollRate)*k;
+  roam.elevAngle+=roam.elevRate*dt;
+  var elevMax=cfg.elev*DEG;
+  if(roam.elevAngle>elevMax){roam.elevAngle=elevMax;
+    if(roam.elevRate>0)roam.elevRate=0;}
+  if(roam.elevAngle<-elevMax){roam.elevAngle=-elevMax;
+    if(roam.elevRate<0)roam.elevRate=0;}
+  _roamRight.crossVectors(camUp,_roamOff);
+  if(_roamRight.lengthSq()<1e-8)_roamRight.set(1,0,0);
+  _roamRight.normalize();
+  _roamOff.applyAxisAngle(camUp,roam.azRate*dt);
+  _roamOff.applyAxisAngle(_roamRight,roam.elevRate*dt);
+  camUp.applyAxisAngle(_roamRight,roam.elevRate*dt)
+    .normalize();
+  var nd=clamp(dist*Math.exp(roam.dollyRate*dt),
+    roam.anchorDist*cfg.lo*0.92,
+    roam.anchorDist*cfg.hi*1.08);
+  _roamOff.setLength(nd);
+  camera.position.copy(target).add(_roamOff);
+  _v1.copy(target).sub(camera.position).normalize();
+  camUp.applyAxisAngle(_v1,roam.rollRate*dt).normalize();
+  /* aim parallax, bounded: foreground slides gently
+     against the stars (not while riding a body, and
+     not across the whole solar system) */
+  if(!followObj&&nd<60){
+    var w=2*Math.PI;
+    _roamShift.copy(_roamRight)
+      .multiplyScalar(nd*0.005*w/97
+        *Math.cos(w*t/97+roam.p2)*dt)
+      .addScaledVector(camUp,nd*0.004*w/73
+        *Math.cos(w*t/73+roam.p5)*dt);
+    target.add(_roamShift);
+    camera.position.add(_roamShift);
+  }
+  /* the lens breathes a few degrees as it explores */
+  desiredFov=roam.anchorFov+2.2*Math.sin(t/89+roam.p1);
+}
+
 /* pointer input: 1 finger rotate, 2 finger pinch + pan */
 var pointers=new Map(),pinchDist=0,lastTap=0,dragMoved=0;
 /* drag inertia: a released flick keeps gliding and
@@ -3739,7 +3952,7 @@ el.addEventListener('pointermove',function(e){
   dragMoved+=Math.abs(dx)+Math.abs(dy);
   if(clockMode&&dragMoved>24)exitClockMode(true);
   if(dragMoved>8&&!clockMode){setActive(null);
-    viewPristine=false;idleShot=null;}
+    viewPristine=false;idleShot=null;roam=null;}
   if(pointers.size===1){
     rotateCamera(dx,dy);
     var nowMs2=performance.now();
@@ -3790,7 +4003,7 @@ el.addEventListener('pointercancel',endPointer);
 el.addEventListener('wheel',function(e){
   e.preventDefault();if(SCR)return;
   fly=null;inertia.active=false;lastInteract=performance.now();
-  viewPristine=false;idleShot=null;driftT=0;
+  viewPristine=false;idleShot=null;driftT=0;roam=null;
   if(clockMode)exitClockMode(true);
   zoomCamera(Math.exp(e.deltaY*0.0011));
 },{passive:false});
@@ -3800,7 +4013,7 @@ window.addEventListener('keydown',function(e){
   lastInteract=performance.now();
   if(e.key.indexOf('Arrow')===0||e.key==='+'||e.key==='='
      ||e.key==='-'||e.key==='_'){
-    viewPristine=false;idleShot=null;driftT=0;}
+    viewPristine=false;idleShot=null;driftT=0;roam=null;}
   var names=['sunrise','aurora','earth','moon','wide','solar'];
   if(e.key>='1'&&e.key<='6')goView(names[+e.key-1]);
   else if(e.key==='7')toggleClockMode();
@@ -4160,12 +4373,11 @@ function animate(){
     var t=Math.min(fly.t,1);
     var e=smootherstep01(t);
     /* the destination performance is already running
-       under the flight: the sunrise reveal and the
-       aurora glide advance on viewShotT through the
-       journey and straight on into the dwell, so
-       arrival is a continuation, not a stop */
-    if(viewPristine&&(currentView==='sunrise'
-        ||currentView==='aurora')){
+       under the flight: every viewpoint's authored
+       shot advances on viewShotT through the journey
+       and straight on into the dwell, so arrival is
+       a continuation mid-performance, not a stop */
+    if(viewPristine&&VIEW_DUR[currentView]){
       viewShotT=fly.elapsed;
       if(currentView==='sunrise')
         sunriseU=sunriseDwellU(viewShotT);
@@ -4220,8 +4432,7 @@ function animate(){
       el.style.filter='';driftT=0;
       if(followObj)followObj.getWorldPosition(prevFollowPos);
       /* already on the dwelling shot, mid-performance */
-      if(viewPristine&&(currentView==='sunrise'
-          ||currentView==='aurora'))
+      if(viewPristine&&VIEW_DUR[currentView])
         idleShot={view:currentView,t0:viewShotT,
           settled:true};
     }
@@ -4235,42 +4446,64 @@ function animate(){
       inertia.active=false;driftT=0;}
   }else if(!REDUCED&&pointers.size===0){
     /* dwelling is directed from the first frame, never
-       after a surveillance-camera pause: the sunrise
-       and aurora views run their authored shots (the
-       reveal from nothing, rising whole and on into
-       morning; the oval glide), every other viewpoint
-       -- and any framing the hand has taken over --
-       breathes with the micro-drift. Arrival already
-       landed mid-performance, so the dwell simply
-       continues the same shot; only a tap that stopped
-       a flight mid-way needs a short momentum blend
-       back onto the shot, and even that never brakes
-       to a freeze. */
-    if(viewPristine&&(currentView==='sunrise'
-        ||currentView==='aurora')){
+       after a surveillance-camera pause: each viewpoint
+       runs its authored performance (the sunrise reveal
+       from nothing, rising whole and hanging above the
+       limb; the aurora glide; the Earth terminator arc;
+       the Moon phase sweep; the wide push-in; the solar
+       orbital arc), arrival already mid-performance.
+       When a performance ends the camera does not park:
+       it hands over on the motion to the auto-roam and
+       wanders on exploring. A framing the hand has
+       taken over breathes with the micro-drift, and
+       left alone a while the roam quietly resumes from
+       there. Only a tap that stopped a flight mid-way
+       needs a short momentum blend back onto the shot,
+       and even that never brakes to a freeze. */
+    if(roam){
+      applyRoam(dt);
+    }else if(viewPristine&&VIEW_DUR[currentView]){
       viewShotT+=dt;
       if(currentView==='sunrise')
         sunriseU=sunriseDwellU(viewShotT);
       var desired=VIEWS[currentView]();
-      if(!idleShot||idleShot.view!==currentView)
-        idleShot={view:currentView,t0:viewShotT,
-          motion:captureMotion()};
-      if(idleShot.settled){
+      if(viewShotT>=VIEW_DUR[currentView]){
+        /* performance over, still travelling: land on
+           its final pose and roam on from there */
         camera.position.copy(desired.pos);
         target.copy(desired.target);
         camUp.copy(desired.up);
         desiredFov=desired.fov;
+        followObj=desired.followObj;followR=desired.followR;
+        if(followObj)
+          followObj.getWorldPosition(prevFollowPos);
+        startRoam();applyRoam(dt);
       }else{
-        var bt=viewShotT-idleShot.t0;
-        if(bt>=2.5){
-          idleShot.settled=true;
+        if(!idleShot||idleShot.view!==currentView)
+          idleShot={view:currentView,t0:viewShotT,
+            motion:captureMotion()};
+        if(idleShot.settled){
           camera.position.copy(desired.pos);
           target.copy(desired.target);
           camUp.copy(desired.up);
           desiredFov=desired.fov;
-        }else blendMotion(idleShot.motion,bt,2.5,
-          desired,null,0);
+        }else{
+          var bt=viewShotT-idleShot.t0;
+          if(bt>=2.5){
+            idleShot.settled=true;
+            camera.position.copy(desired.pos);
+            target.copy(desired.target);
+            camUp.copy(desired.up);
+            desiredFov=desired.fov;
+          }else blendMotion(idleShot.motion,bt,2.5,
+            desired,null,0);
+        }
       }
+    }else if(!SCR
+        &&performance.now()-lastInteract>24000){
+      /* the hand took over, then left the frame alone:
+         exploration resumes from exactly here */
+      startRoam();applyRoam(dt);
     }else{
       applyDrift(dt);
     }
@@ -4295,10 +4528,10 @@ function animate(){
   auroraMat.uniforms.uTime.value=elapsed;
   /* slow breathing over the curtain base level:
      incommensurate frequencies, so it never repeats */
-  auroraMat.uniforms.uIntensity.value=0.85*
-    (0.90+0.10*Math.sin(elapsed*0.113)
-      +0.07*Math.sin(elapsed*0.0417+2.1)
-      +0.05*Math.sin(elapsed*0.0231+5.3));
+  auroraMat.uniforms.uIntensity.value=0.82*
+    (0.90+0.11*Math.sin(elapsed*0.173)
+      +0.08*Math.sin(elapsed*0.067+2.1)
+      +0.05*Math.sin(elapsed*0.031+5.3));
   sunMat.uniforms.uTime.value=elapsed;
   /* exposure itself is the auto-iris in renderFrame,
      driven by sun visibility from updateFlare */
