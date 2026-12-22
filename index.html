@@ -2361,22 +2361,29 @@ function updateFlare(dt){
    Orbit around a target point: one-finger drag rotates,
    pinch zooms, two-finger drag pans, wheel zooms,
    double-tap returns to the sunrise edge. The camera
-   language is cinema, not machinery: view changes are
-   arc shots -- direction slerped around the subject,
-   distance interpolated in log space with a mid-flight
-   pull-back so the destination is revealed, not arrived
-   at; the lens widens a breath at speed and settles
-   slightly telephoto for close work, so planets loom
-   with long-lens compression. Poses sit low, near the
-   limb plane, and closer than a diagram would: the
-   disc should press on the frame. Idle, the camera
-   arcs and dollies on a breathing envelope that ebbs
-   to a near-still gaze. A drag carries inertia when
-   released; any touch takes the camera back instantly
-   and nothing fights the hand. Distances stretch on
-   portrait screens so the disc fits the narrow frame;
-   the hand-tuned portrait compositions keep their
-   framing, the closer heroic distances are landscape. */
+   language is cinema, not machinery. Two shots carry
+   the film: the sunrise edge and the clock-mode
+   horizon. Both are composed, not centred -- Earth's
+   limb fills the lower half to two thirds of the
+   frame as a diagonal arc, the sun's rising point
+   sits near a rule-of-thirds crossing, and the rest
+   is breathing space. Both are shot long: the camera
+   stands far off on a narrow lens, so Earth looms
+   with long-lens compression and the sun's disc and
+   flare swell against the limb instead of shrinking
+   into the distance. The rhythm is a held gaze --
+   near-stillness, a slow arc drift, a push-in so
+   gradual it is felt rather than seen; at first light
+   the camera all but stops and lets the light speak,
+   and only afterwards pulls back to reveal the whole
+   horizon. View changes are arc shots: direction
+   slerped around the subject, distance in log space
+   with a mid-flight pull-back, the lens breathing a
+   touch wider at speed and settling long again on
+   arrival. Nothing moves at a mechanical constant
+   rate and nothing jump-cuts. A drag carries inertia
+   when released; any touch takes the camera back
+   instantly and nothing fights the hand. */
 var target=new THREE.Vector3(0,0,0);
 var camUp=new THREE.Vector3(0,1,0);
 var followObj=null;      /* Object3D whose motion the camera rides */
@@ -2394,9 +2401,87 @@ function frameDist(base){
   if(a>=1.15)return base;
   return base*Math.min(1.85,Math.pow(1.15/Math.max(a,0.4),0.72));
 }
-function pose(pos,tgt,up,followObj2,followR2){
+function pose(pos,tgt,up,followObj2,followR2,fov){
   return {pos:pos,target:tgt,up:up||UP_Y.clone(),
-    followObj:followObj2||null,followR:followR2||R};
+    followObj:followObj2||null,followR:followR2||R,
+    fov:fov||null};
+}
+/* the lens each shot asks for; the animate loop eases
+   the real fov toward it, so focal length changes are
+   slow zooms, never steps. Null means the house lens. */
+var desiredFov=null;
+function houseFov(){
+  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  if(currentView==='solar')return a<1?60:47;
+  return a>=1.15?40:42;
+}
+/* 0 on a tall phone, 1 on a wide screen, eased between:
+   the composed shots interpolate their framing on it
+   instead of jumping between two fixed layouts */
+function aspectMix(){
+  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var t=clamp((a-0.55)/0.95,0,1);
+  return t*t*(3-2*t);
+}
+/* a composed limb shot, solved from the frame backwards:
+   dist/fov set the long-lens scale, phi chooses where
+   around the limb the sun rises, k how far its disc has
+   cleared the horizon (in sun radii, 0 = centre on the
+   limb, the diamond moment), nx/ny where Earth's centre
+   sits in the frame (NDC), roll tilts the horizon into
+   its diagonal. The camera angle is bisected so the
+   emergence is exact whatever the framing offsets do. */
+function limbPose(cfg){
+  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var phi=cfg.phi*DEG;
+  var w=perpUp.clone().multiplyScalar(Math.cos(phi))
+    .addScaledVector(perpSide,Math.sin(phi)).normalize();
+  var anti=SUN_DIR.clone().multiplyScalar(-1);
+  var beta=Math.atan(SUN_R/SUN_DIST);
+  var earthAng=Math.asin(clamp(R/cfg.dist,0,1));
+  function posAt(theta){
+    var u=anti.clone().multiplyScalar(Math.cos(theta))
+      .addScaledVector(w,Math.sin(theta)).normalize();
+    return {pos:u.clone().multiplyScalar(cfg.dist),u:u};
+  }
+  function emergence(theta){
+    var pos=posAt(theta).pos;
+    var toEarth=pos.clone().multiplyScalar(-1).normalize();
+    var toSun=sunPos.clone().sub(pos).normalize();
+    var sep=Math.acos(clamp(toEarth.dot(toSun),-1,1));
+    return sep-earthAng-cfg.k*beta;
+  }
+  var lo=0,hi=0.8;
+  for(var i=0;i<28;i++){
+    var mid=(lo+hi)/2;
+    if(emergence(mid)<0)lo=mid;else hi=mid;
+  }
+  var solved=posAt((lo+hi)/2);
+  var up=UP_Y.clone()
+    .applyAxisAngle(solved.u,cfg.roll*DEG);
+  var sx=new THREE.Vector3().crossVectors(up,solved.u)
+    .normalize();
+  var sy=new THREE.Vector3().crossVectors(solved.u,sx);
+  var tanV=Math.tan(cfg.fov*DEG/2),tanH=tanV*a;
+  var tgt=sx.multiplyScalar(-cfg.nx*tanH*cfg.dist)
+    .addScaledVector(sy,-cfg.ny*tanV*cfg.dist);
+  return pose(solved.pos,tgt,up,null,R,cfg.fov);
+}
+/* the sunrise edge, held at the diamond moment: Earth
+   low and to the left, its arc slicing diagonally
+   across the lower two thirds, the sun just clearing
+   the limb at the right-hand thirds crossing, city
+   lights and aurora still on the night side, and the
+   upper right left empty for the flare to fill. Shot
+   from far off on a long lens (27 degrees wide-screen,
+   37 on a phone) so the sun swells against the limb. */
+function sunrisePose(){
+  var m=aspectMix();
+  return limbPose({
+    dist:lerp(7.2,7.6,m),fov:lerp(37,27,m),
+    phi:lerp(-35,-45,m),k:0.12,
+    nx:lerp(-0.34,-0.15,m),ny:lerp(-0.24,-0.38,m),
+    roll:lerp(-9,-12,m)});
 }
 function planetPose(b){
   /* three-quarter lit view, low over the limb plane:
@@ -2415,19 +2500,7 @@ function planetPose(b){
     b.pos.clone(),ECL_N.clone(),b.group||null,b.r);
 }
 var VIEWS={
-  sunrise:function(){
-    var dir=new THREE.Vector3(0,0.24,0.97).normalize();
-    var a=window.innerWidth/Math.max(window.innerHeight,1);
-    /* portrait: swing the camera toward the anti-sun axis so
-       the sun hugs the limb instead of leaving the narrow
-       frame, and shift the frame a little toward the sun */
-    var b=clamp((1.15-a)/0.7,0,1)*0.52;
-    dir.multiplyScalar(1-b).addScaledVector(SUN_DIR,-b).normalize();
-    var shX=0.22+clamp(1.15-a,0,0.75)*0.75;
-    var shY=0.10+clamp(1.15-a,0,0.75)*0.30;
-    var tgt=new THREE.Vector3(shX,shY*0.95,-shY*0.31);
-    return pose(dir.multiplyScalar(frameDist(a>=1.15?5.55:6.0)).add(tgt),tgt);
-  },
+  sunrise:sunrisePose,
   aurora:function(){
     var side=new THREE.Vector3().crossVectors(AXIS,SUN_DIR).normalize();
     var dir=AXIS.clone().multiplyScalar(0.88)
@@ -2493,6 +2566,7 @@ function startFly(fn,durOverride){
   fly={t:0,dur:durOverride||clamp(1.7+Math.log10(dist+1)*1.55,1.9,5.2),
     fn:fn,fromPos:camera.position.clone(),
     fromTarget:target.clone(),fromUp:camUp.clone(),
+    fromFov:camera.fov,toFov:end.fov||houseFov(),
     fromDist:Math.max(camera.position.distanceTo(target),0.001),
     arc:arc,dist:dist,
     /* mid-flight pull-back: the farther the journey, the
@@ -2501,24 +2575,33 @@ function startFly(fn,durOverride){
     bulge:clamp(Math.log10(dist+1)*0.10,0.04,0.22)};
   followObj=null;
 }
-/* clock mode: a horizon sunrise is home. Behind the
-   clock near the top of the frame, the sun
-   climbs over Earth's limb -- first a sliver of light on
-   the horizon, then the disc rising -- and just before
-   it fully clears the horizon the camera glides away to
-   one other body, chosen at random, framed in its most
-   beautiful known viewpoint (the Cassini three-quarter
-   Saturn, a crescent Venus, Juno's Jupiter, a pole-on
-   ringed Uranus...). After a short visit it glides home
-   and the sunrise begins again. The camera never jumps
-   and never blurs: it spirals between viewpoints over
-   20-48 seconds (direction slerped, distance interpolated
-   in log space, target gliding between bodies) and dwells
-   drifting slowly. Entering the mode glides to the start
-   of the sunrise from wherever the camera already is.
-   A drag, a view button or tapping 時間模式 again leaves
-   the mode. As bodies pass through the frame their names
-   fade in beside them (updatePassLabel below). */
+/* clock mode: the clock is the protagonist, the scene
+   its supporting light. Home is a horizon sunrise
+   composed under the numerals -- Earth filling the
+   lower half, its arc a gentle diagonal, the sun
+   rising on the horizon directly beneath the clock --
+   and home is where most of the time is spent: one
+   long sunrise, shot in three movements. First a slow
+   push-in as the light gathers below the limb; then,
+   at first light, the camera all but stops and holds
+   while the diamond forms and the disc clears; then a
+   slow pull-back and widening lens reveal the whole
+   horizon before the camera glides away. The second
+   home is the aurora: long dwells on the night side,
+   the oval arc or the curtain band along the limb,
+   drifting almost imperceptibly. The other planets
+   are guests now -- an occasional brief visit in
+   their most beautiful known viewpoint (the Cassini
+   three-quarter Saturn, a crescent Venus, Juno's
+   Jupiter...), then home to the sunrise again. The
+   camera never jumps and never blurs: it glides like
+   a ship past a porthole, direction slerped, distance
+   in log space, every departure and arrival eased to
+   stillness. Entering the mode glides to the start of
+   the sunrise from wherever the camera already is. A
+   drag, a view button or tapping 時間模式 again leaves
+   the mode. As bodies pass through the frame their
+   names fade in beside them (updatePassLabel below). */
 var clockMode=false,lastExcursionKey='',clockActiveName='sunrise',
     clockTour=null;
 function sunPose(){
@@ -2539,97 +2622,103 @@ function frameBelowClock(p,amt){
   if(screenUp.lengthSq()<1e-6)screenUp.copy(UP_Y);
   screenUp.normalize();
   var a=window.innerWidth/Math.max(window.innerHeight,1);
-  var drop=dist*(amt!==undefined?amt:(a>=1.15?0.075:0.095));
+  var drop=dist*(amt!==undefined?amt:(a>=1.15?0.09:0.11));
   p.pos.addScaledVector(screenUp,drop);
   p.target.addScaledVector(screenUp,drop);
   return p;
 }
-/* the horizon sunrise at progress p (0..1). The classic
-   opening composition, but the camera's angle away from
-   the anti-sun axis is driven by the geometry of the
-   emergence itself: at p=0 the sun is a sliver on the
-   limb (first light), at p=1 about four fifths of the
-   disc has cleared the horizon -- the moment the tour
-   leaves for another body, before the sun stands fully
-   clear and dazzling. The azimuth is the classic one, so
-   the sun rises at the same point of the limb, with the
-   aurora and city lights on the night side; a slow
-   push-in carries the whole rise. */
+/* the horizon sunrise at progress p (0..1), in three
+   movements. The composition answers to the clock: the
+   horizon crosses the middle of the frame, Earth fills
+   the lower half, and the sun rises just right of
+   centre, directly beneath the numerals, on a long
+   lens so its disc and flare carry the lower frame
+   without crowding the time. Movement one (p<0.30):
+   a slow push-in while the light gathers, the sun
+   still a sliver below the limb, decelerating as it
+   approaches. Movement two (0.30-0.52): the hold --
+   emergence crawls from first sliver to a tenth of a
+   radius clear, distance and lens frozen, the camera
+   near-still while the diamond forms. Movement three:
+   the reveal -- the disc clears, the camera pulls
+   back, the lens widens a breath and Earth sinks in
+   the frame, opening the sky between horizon and
+   clock before the glide away. The rising point also
+   drifts a few degrees along the limb across the
+   whole shot, frozen during the hold: an arc drift,
+   not a tracking shot. */
 function clockSunrisePoseAt(p){
-  var base=VIEWS.sunrise();
-  var off=base.pos.clone().sub(base.target);
-  var dist=off.length()*lerp(1.10,0.90,p);
-  var u0=off.clone().normalize();
-  var anti=SUN_DIR.clone().multiplyScalar(-1);
-  var cosT=clamp(u0.dot(anti),-1,1);
-  var w=u0.clone().addScaledVector(anti,-cosT);
-  if(w.lengthSq()<1e-8)w.copy(perpUp);else w.normalize();
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
-  var dropAmt=dist*(a>=1.15?0.14:0.10);
-  function posAt(theta){
-    var u=anti.clone().multiplyScalar(Math.cos(theta))
-      .addScaledVector(w,Math.sin(theta)).normalize();
-    var screenUp=UP_Y.clone()
-      .addScaledVector(u,-UP_Y.dot(u)).normalize();
-    /* camera position alone sets the occlusion, so it
-       rides the anti-sun axis exactly; only the look
-       target is shifted up, framing Earth and the rising
-       sun in the lower half, clear of the clock */
-    return {pos:u.clone().multiplyScalar(dist),
-      target:base.target.clone().multiplyScalar(0.45)
-        .addScaledVector(screenUp,dropAmt)};
-  }
-  /* solve the camera angle for the exact emergence:
-     separation of the sun and Earth centres, measured
-     against Earth's angular radius, runs from -0.82 to
-     +0.60 sun-radii -- a sliver of first light rising
-     to about four fifths of the disc clear of the limb.
-     (The frame offset makes this differ from the raw
-     camera angle, hence the bisection.) */
-  var beta=Math.atan(SUN_R/SUN_DIST);
-  var k=lerp(-0.82,0.60,p*p*(3-2*p));
-  function emergence(theta){
-    var pos=posAt(theta).pos;
-    var toEarth=pos.clone().multiplyScalar(-1).normalize();
-    var toSun=sunPos.clone().sub(pos).normalize();
-    var sep=Math.acos(clamp(toEarth.dot(toSun),-1,1));
-    var earthAng=Math.asin(clamp(R/pos.length(),0,1));
-    return sep-earthAng-k*beta;
-  }
-  var lo=0,hi=0.65;
-  for(var i=0;i<28;i++){
-    var mid=(lo+hi)/2;
-    if(emergence(mid)<0)lo=mid;else hi=mid;
-  }
-  var solved=posAt((lo+hi)/2);
-  return pose(solved.pos,solved.target,UP_Y.clone());
+  var m=aspectMix();
+  function seg(a,b,x){
+    var t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);}
+  var push=1-Math.pow(1-clamp(p/0.30,0,1),3);
+  var hold=seg(0.30,0.52,p);
+  var reveal=seg(0.52,1,p);
+  var k=p<0.30?lerp(-0.85,-0.06,push)
+    :p<0.52?lerp(-0.06,0.10,hold)
+    :lerp(0.10,0.62,reveal);
+  var distMul=p<0.30?lerp(1.07,1.0,push)
+    :lerp(1.0,1.17,reveal);
+  var drift=p<0.30?0.35*push
+    :p<0.52?0.35+0.08*hold
+    :0.43+0.57*reveal;
+  return limbPose({
+    dist:lerp(8.0,8.4,m)*distMul,
+    fov:lerp(39,30,m)+3.5*reveal,
+    phi:lerp(-19,-13,drift),k:k,
+    nx:lerp(-0.15,0,m),
+    ny:lerp(-0.49,-0.65,m)+0.05*(1-push)-0.08*reveal,
+    roll:lerp(-5,-6,m)-2*reveal});
 }
 function clockSunriseEntry(){
   return {key:'sunrise',label:'',anchor:'earth',
     view:'sunrise',active:'sunrise',sunrise:true,
-    dur:56,drift:0.35,
+    dur:96,drift:0.35,
     fn:function(){return clockSunrisePoseAt(0);}};
 }
 function clockLimbPose(){
   /* a low skim along the limb: horizon curved across
-     the frame, terminator fire at the edge */
+     the frame, terminator fire at the edge, shot long
+     so the arc presses on the frame */
+  var m=aspectMix();
   var dir=perpSide.clone().multiplyScalar(0.95)
     .addScaledVector(SUN_DIR,-0.38)
     .addScaledVector(perpUp,0.16).normalize();
   var tgt=perpUp.clone().multiplyScalar(0.80)
     .addScaledVector(perpSide,-0.25);
   return frameBelowClock(pose(
-    dir.multiplyScalar(frameDist(3.25)).add(tgt),tgt),0.05);
+    dir.multiplyScalar(lerp(4.4,3.7,m)).add(tgt),tgt,
+    null,null,R,lerp(38,33,m)),0.05);
 }
-function clockAuroraPose(){
+/* the aurora, the clock's second home, in two shots
+   that alternate. A: high over the night pole, the
+   oval arc spread across the lower frame, city lights
+   inside it, the terminator fire off at one edge.
+   B: low on the night side, skimming the limb, the
+   curtain band standing along the horizon arc with
+   the dark disc below it. Both long-lensed and framed
+   low, clear of the clock, and both dwelt on. */
+function clockAuroraPoseA(){
+  var m=aspectMix();
   var side=new THREE.Vector3().crossVectors(AXIS,SUN_DIR).normalize();
-  var dir=AXIS.clone().multiplyScalar(0.84)
-    .addScaledVector(side,0.50)
-    .addScaledVector(SUN_DIR,-0.20).normalize();
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var dir=AXIS.clone().multiplyScalar(0.80)
+    .addScaledVector(side,0.52)
+    .addScaledVector(SUN_DIR,-0.30).normalize();
   return frameBelowClock(pose(
-    dir.multiplyScalar(frameDist(a>=1.15?4.55:4.9)),
-    AXIS.clone().multiplyScalar(R*0.30),AXIS.clone()),0.05);
+    dir.multiplyScalar(lerp(6.6,6.2,m)),
+    AXIS.clone().multiplyScalar(R*0.34),AXIS.clone(),
+    null,R,lerp(39,33,m)),0.07);
+}
+function clockAuroraPoseB(){
+  var m=aspectMix();
+  var dir=perpSide.clone().multiplyScalar(0.80)
+    .addScaledVector(SUN_DIR,-0.54)
+    .addScaledVector(AXIS,0.34).normalize();
+  var tgt=AXIS.clone().multiplyScalar(0.72)
+    .addScaledVector(perpSide,-0.18);
+  return frameBelowClock(pose(
+    dir.multiplyScalar(lerp(5.2,4.7,m)).add(tgt),tgt,
+    AXIS.clone(),null,R,lerp(40,34,m)),0.05);
 }
 /* each body's most beautiful viewpoint, after the
    spacecraft portraits: a phase angle (sun-body-camera)
@@ -2691,52 +2780,60 @@ function clockBodyPose(id){
       .addScaledVector(s,0.39).normalize();
   }
   var asp=window.innerWidth/Math.max(window.innerHeight,1);
-  var dist=frameDist(cfg.dist*(asp>=1.15?0.92:1.0));
+  var dist=frameDist(cfg.dist*(asp>=1.15?0.98:1.04));
   var up=axis.clone()
     .applyAxisAngle(dir,cfg.roll*DEG);
   var p=pose(b.pos.clone().addScaledVector(dir,dist),
     b.pos.clone(),up,
-    id==='moon'?moonObj:(b.group||null),b.r);
+    id==='moon'?moonObj:(b.group||null),b.r,
+    asp>=1.15?35:39);
   return frameBelowClock(p);
 }
-/* the excursion pool: every other body is a guest, never
-   the host -- one visit after each sunrise, then home.
-   The giants are weighted heavier; Earth herself only
-   now and then, since the sunrise is already hers. */
+/* the excursion pool, weighted by affection: the
+   aurora is the second home and takes over half the
+   excursions, in its two alternating shots, dwelt on
+   long; Earth's own limb and face come next; the
+   other planets are occasional guests, visited
+   briefly. Every excursion returns home to the
+   sunrise, so the horizon holds most of the clock's
+   life and the aurora most of the rest. */
 function clockPool(){
-  function pv(id,label){
+  function pv(id,label,w){
     return {key:id,label:label,anchor:id,view:'planet',
-      active:'solar',dwell:[15,7],drift:0.6,
+      active:'solar',dwell:[11,4],drift:0.5,weight:w,
       fn:function(){return clockBodyPose(id);}};
   }
-  function vv(name,label,anchor,fn,active){
+  function vv(name,label,anchor,fn,active,dwell,drift,w){
     return {key:name,label:label,anchor:anchor,
       view:'planet',active:active||'earth',
-      dwell:[13,6],drift:0.6,fn:fn};
+      dwell:dwell,drift:drift,weight:w,fn:fn};
   }
-  return [pv('saturn','土星'),pv('saturn','土星'),pv('saturn','土星'),
-    pv('jupiter','木星'),pv('jupiter','木星'),pv('jupiter','木星'),
-    pv('venus','金星'),pv('venus','金星'),
-    pv('mars','火星'),pv('mars','火星'),
-    pv('uranus','天王星'),pv('uranus','天王星'),
-    pv('neptune','海王星'),pv('neptune','海王星'),
-    pv('mercury','水星'),
-    {key:'moon',label:'月球',anchor:'moon',view:'moon',
-      active:'moon',dwell:[13,6],drift:0.6,
-      fn:function(){return clockBodyPose('moon');}},
-    {key:'moon',label:'月球',anchor:'moon',view:'moon',
-      active:'moon',dwell:[13,6],drift:0.6,
-      fn:function(){return clockBodyPose('moon');}},
-    vv('aurora','極光','earth',clockAuroraPose),
-    vv('limb','地球','earth',clockLimbPose),
+  return [
+    vv('auroraA','極光','earth',clockAuroraPoseA,'earth',
+      [38,10],0.35,6),
+    vv('auroraB','極光','earth',clockAuroraPoseB,'earth',
+      [38,10],0.35,6),
+    vv('limb','地球','earth',clockLimbPose,'earth',
+      [20,6],0.45,2),
     vv('earth','地球','earth',function(){
-      return frameBelowClock(VIEWS.earth(),0.06);})];
+      var p=frameBelowClock(VIEWS.earth(),0.06);
+      p.fov=aspectMix()>0.5?35:39;return p;},
+      'earth',[18,6],0.45,1),
+    pv('saturn','土星',1.2),pv('jupiter','木星',1.2),
+    pv('moon','月球',1),pv('venus','金星',0.8),
+    pv('mars','火星',0.8),pv('uranus','天王星',0.5),
+    pv('neptune','海王星',0.5),pv('mercury','水星',0.4)];
 }
 function clockPickExcursion(){
-  var pool=clockPool(),entry=null;
-  for(var i=0;i<24;i++){
-    entry=pool[(Math.random()*pool.length)|0];
-    if(entry.key!==lastExcursionKey)break;
+  var pool=clockPool(),entry=null,total=0,i;
+  for(i=0;i<pool.length;i++)total+=pool[i].weight;
+  for(var tries=0;tries<24;tries++){
+    var r=Math.random()*total;
+    for(i=0;i<pool.length;i++){
+      r-=pool[i].weight;
+      if(r<=0){entry=pool[i];break;}
+    }
+    if(entry&&entry.key!==lastExcursionKey)break;
   }
   lastExcursionKey=entry.key;
   return entry;
@@ -2749,17 +2846,27 @@ function clockStartLeg(entry,speed){
   var toDist=Math.max(toDir.length(),0.001);
   var angle=fromDir.normalize().angleTo(toDir.normalize());
   var targetJump=target.distanceTo(end.target);
-  var dur=clamp(19+angle*10
-    +Math.abs(Math.log(toDist/fromDist))*9
-    +Math.log10(1+targetJump)*8,22,54)*(speed||1);
+  /* a porthole glide, not a commute: Earth-local hops
+     (sunrise to aurora and home again) take the better
+     part of half a minute, interplanetary guests the
+     better part of a minute, all of it eased */
+  var local=entry.anchor==='earth'||entry.anchor==='moon';
+  var dur=local
+    ?clamp(24+angle*9
+      +Math.abs(Math.log(toDist/fromDist))*7,26,40)
+    :clamp(34+angle*13
+      +Math.abs(Math.log(toDist/fromDist))*11
+      +Math.log10(1+targetJump)*9,38,76);
+  dur*=(speed||1);
   clockTour={phase:'travel',t:0,dur:dur,entry:entry,
     fromPos:camera.position.clone(),fromTarget:target.clone(),
     fromUp:camUp.clone(),fromDist:fromDist,
+    fromFov:camera.fov,toFov:end.fov||houseFov(),
     /* arc-shot swing around the ecliptic pole and a
        mid-flight pull-back, signed and sized afresh
        each leg so no two journeys move alike */
-    swing:(Math.random()<0.5?-1:1)*(0.05+Math.random()*0.09),
-    bulge:0.10+Math.random()*0.10};
+    swing:(Math.random()<0.5?-1:1)*(0.03+Math.random()*0.06),
+    bulge:0.05+Math.random()*0.08};
   currentView=entry.view;clockActiveName=entry.active;
   followObj=null;fly=null;el.style.filter='';
 }
@@ -2776,7 +2883,9 @@ function clockStartDwell(entry,snap){
   }else{
     var dwell=entry.dwell||[11,6];
     clockTour={phase:'dwell',t:0,
-      dur:dwell[0]+Math.random()*dwell[1],entry:entry};
+      dur:dwell[0]+Math.random()*dwell[1],entry:entry,
+      fov:entry.fn().fov||houseFov()};
+    desiredFov=clockTour.fov;
   }
   currentView=entry.view;clockActiveName=entry.active;fly=null;
 }
@@ -2790,8 +2899,11 @@ function updateClockTour(dt){
     var e=raw*raw*raw*(raw*(raw*6-15)+10);
     /* double-smoothed: slower departure, longer settle,
        the cruise carries the middle -- inertia, not a
-       motor */
-    e=e+(e*e*(3-2*e)-e)*0.4;
+       motor; the lens rides the same ease, breathing a
+       touch wider mid-glide and settling long again */
+    e=e+(e*e*(3-2*e)-e)*0.5;
+    desiredFov=lerp(tour.fromFov,tour.toFov,e)
+      +2.2*Math.sin(Math.PI*raw);
     var end=tour.entry.fn();
     target.lerpVectors(tour.fromTarget,end.target,e);
     var fromDir=tour.fromPos.clone().sub(tour.fromTarget).normalize();
@@ -2806,7 +2918,7 @@ function updateClockTour(dt){
     dist*=1+(tour.bulge||0)*Math.sin(Math.PI*e);
     camera.position.copy(target).addScaledVector(dir,dist);
     camera.position.addScaledVector(ECL_N,
-      Math.sin(Math.PI*e)*dist*0.035);
+      Math.sin(Math.PI*e)*dist*0.022);
     /* never clip through the sun or the Earth en route */
     _tourV.copy(camera.position).sub(sunPos);
     if(_tourV.length()<SUN_R*2.4)
@@ -2823,6 +2935,7 @@ function updateClockTour(dt){
     var sp=clockSunrisePoseAt(p);
     camera.position.copy(sp.pos);target.copy(sp.target);
     camUp.copy(sp.up);followObj=null;followR=R;
+    desiredFov=sp.fov;
     if(p>=1)clockStartLeg(clockPickExcursion(),1);
   }else{
     if(!REDUCED){
@@ -2833,18 +2946,17 @@ function updateClockTour(dt){
       var drift=tour.entry.drift||1;
       var dp=clamp(tour.t/tour.dur,0,1);
       var env=Math.sin(Math.PI*dp);env*=env;
-      rotateCamera(dt*0.55*drift*env,
-        Math.sin(elapsed*0.10)*dt*0.05*drift*env);
-      var push=1-0.07*(dp*dp*(3-2*dp));
+      rotateCamera(dt*0.30*drift*env,
+        Math.sin(elapsed*0.07)*dt*0.03*drift*env);
+      var push=1-0.045*(dp*dp*(3-2*dp));
       var prevPush=tour._push||1;tour._push=push;
       if(prevPush>0)zoomCamera(push/prevPush);
     }
     if(tour.t>=tour.dur){
-      /* the visit ends: glide home, and as the camera
-         settles the sun is back below the horizon,
-         ready to rise again -- a little brisker than
-         heading out, still slow, never a jump */
-      clockStartLeg(clockSunriseEntry(),0.8);
+      /* the visit ends: glide home unhurried, and as
+         the camera settles the sun is back below the
+         horizon, ready to rise again */
+      clockStartLeg(clockSunriseEntry(),1);
     }
   }
 }
@@ -2973,10 +3085,13 @@ function goView(name,instant){
     var p=fn();
     camera.position.copy(p.pos);target.copy(p.target);
     camUp.copy(p.up);followObj=p.followObj;followR=p.followR;fly=null;
+    desiredFov=p.fov||houseFov();camera.fov=desiredFov;
     if(followObj)followObj.getWorldPosition(prevFollowPos);
     return;
   }
-  startFly(fn);
+  /* arriving at the sunrise is the film's establishing
+     shot: give it time to settle into the composition */
+  startFly(fn,name==='sunrise'?5.4:undefined);
 }
 function goPlanet(id){
   if(SCR)return;
@@ -3432,20 +3547,23 @@ window.addEventListener('resize',resize);
 resize();
 /* first frame: screensaver mode opens already in clock
    mode, framed on the horizon sunrise under the clock --
-   no glide, no settling. Normal mode opens with a slow
-   reveal: wider and off to one side, dollying in and
-   arcing onto the sunrise edge over a few seconds;
-   any touch takes the camera over at once. */
+   no glide, no settling. Normal mode opens with the
+   establishing shot: wide and low, off to one side in
+   the dark, arcing up and dollying in while the lens
+   slowly compresses onto the sunrise edge, nine
+   seconds of reveal; any touch takes the camera over
+   at once. */
 if(SCR)enterClockMode(true);
 else if(REDUCED)goView('sunrise',true);
 else{
   var p0=VIEWS.sunrise();
   var off0=p0.pos.clone().sub(p0.target);
-  camera.position.copy(p0.target).addScaledVector(off0,1.34)
-    .addScaledVector(perpSide,-0.55).addScaledVector(UP_Y,0.35);
+  camera.position.copy(p0.target).addScaledVector(off0,1.5)
+    .addScaledVector(perpSide,-0.85).addScaledVector(UP_Y,-0.30);
   target.copy(p0.target);camUp.copy(p0.up);
+  camera.fov=44;
   lastInteract=performance.now();
-  startFly(VIEWS.sunrise,6.0);
+  startFly(VIEWS.sunrise,9.0);
 }
 
 function updateProxies(){
@@ -3521,6 +3639,8 @@ function animate(){
     var t=Math.min(fly.t,1);
     var e=t*t*t*(t*(t*6-15)+10);
     e=e+(e*e*(3-2*e)-e)*0.35;
+    desiredFov=lerp(fly.fromFov,fly.toFov,e)
+      +2.5*Math.sin(Math.PI*t);
     var end=fly.fn();
     /* arc shot: target glides, direction slerps around
        it, distance rides log space with a mid-flight
@@ -3563,12 +3683,26 @@ function animate(){
        move eases in from rest so the camera never
        lurches into motion */
     var idleT=(performance.now()-lastInteract-7000)/1000;
-    var ramp=clamp(idleT/6,0,1);ramp=ramp*ramp*(3-2*ramp);
-    var env=0.55+0.45*Math.sin(elapsed*0.021+1.3);
-    rotateCamera(dt*0.85*env*ramp,
-      Math.sin(elapsed*0.07)*dt*0.30*env*ramp);
-    zoomCamera(Math.exp(0.004*Math.sin(elapsed*0.045+0.8)
-      *env*ramp*dt));
+    var ramp=clamp(idleT/8,0,1);ramp=ramp*ramp*(3-2*ramp);
+    if(currentView==='sunrise'){
+      /* the held gaze: a two-minute shot cycle that
+         swells from stillness into a barely-there arc
+         drift and an almost imperceptible push-in, then
+         ebbs back to stillness and lets the light hold
+         the frame alone */
+      var cyc=(idleT%120)/120;
+      var genv=Math.sin(Math.PI*cyc);genv*=genv;
+      rotateCamera(dt*0.10*genv*ramp,
+        Math.sin(elapsed*0.05)*dt*0.02*genv*ramp);
+      zoomCamera(Math.exp(-0.0011
+        *Math.sin(2*Math.PI*cyc)*ramp*dt));
+    }else{
+      var env=0.55+0.45*Math.sin(elapsed*0.021+1.3);
+      rotateCamera(dt*0.85*env*ramp,
+        Math.sin(elapsed*0.07)*dt*0.30*env*ramp);
+      zoomCamera(Math.exp(0.004*Math.sin(elapsed*0.045+0.8)
+        *env*ramp*dt));
+    }
   }
 
   camera.up.copy(camUp);
@@ -3597,19 +3731,13 @@ function animate(){
   corona2.scale.set(SUN_R*13*coronaS,SUN_R*13*coronaS,1);
   corona2.material.opacity=0.12*(0.45+0.55*coronaS)*coronaDim;
   var distT=camera.position.distanceTo(target);
-  /* lens language: wide for the whole-system view
-     (portrait especially), a touch telephoto for close
-     work in landscape so discs loom with long-lens
-     compression, and a breath wider mid-flight for
-     speed -- all eased, never stepped */
-  var aspNow=window.innerWidth/Math.max(window.innerHeight,1);
-  var targetFov=currentView==='solar'?
-    (aspNow<1?60:47):(aspNow>=1.15?40:42);
-  if(fly)targetFov+=5*Math.sin(Math.PI*clamp(fly.t,0,1));
-  else if(clockMode&&clockTour&&clockTour.phase==='travel')
-    targetFov+=3.5*Math.sin(Math.PI*
-      clamp(clockTour.t/clockTour.dur,0,1));
-  camera.fov+=(targetFov-camera.fov)*Math.min(1,dt*2.4);
+  /* lens language: each composed shot asks for its own
+     focal length -- long for the sunrise and the clock
+     scenes so discs loom with compression, wide for
+     the whole-system view -- and the real lens eases
+     toward it like a slow zoom, never a step */
+  var targetFov=desiredFov!==null?desiredFov:houseFov();
+  camera.fov+=(targetFov-camera.fov)*Math.min(1,dt*1.7);
   camera.near=clamp(distT*0.006,0.02,18);
   camera.far=9800+distT*2.5;
   camera.updateProjectionMatrix();
