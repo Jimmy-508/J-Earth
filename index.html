@@ -1065,22 +1065,30 @@ var atmoInner=new THREE.Mesh(new THREE.SphereGeometry(R*1.10,72,48),
   atmoMaterial(0.46,0.026));
 atmoInner.renderOrder=6;scene.add(atmoInner);
 
-/* ---- aurora: a diffuse silk veil, not a wire ring.
-   Four broad polar-cap shells hang over each magnetic
-   pole from ~1.02R to ~1.15R. The shader paints a wide
-   Gaussian auroral oval on every shell -- centre and
-   width warped by slow fbm so the band breathes and
-   folds like cloth, a faint veil filling the polar cap
-   so there is never a hard donut hole, and longitude
-   ray structure stretched through the layers so faint
-   vertical streaks shimmer inside the mist. The inner
-   shells burn emerald with a brighter equatorward
-   shoulder (the ISS lower border, feathered, never a
-   drawn line); the outer shells thin out through aqua
-   into violet and crimson. No closed ribbon geometry,
-   no presence threshold, no floor line: every edge
-   dissolves. uDetail drops the fine ray octave on weak
-   GPUs (quality watchdog). ---- */
+/* ---- aurora: a diffuse silk veil that dances, not a
+   wire ring. Four broad polar-cap shells hang over each
+   magnetic pole from ~1.02R to ~1.15R. The shader paints
+   a wide Gaussian auroral oval on every shell -- centre
+   and width warped by flowing fbm, and three travelling
+   waves of different lengths run around the oval in
+   opposing directions, the upper shells lagging the
+   lower so the curtain shears and sways like cloth in a
+   slow current instead of rotating as one rigid ring.
+   A faint veil fills the polar cap so there is never a
+   hard donut hole; longitude ray structure stretches
+   through the layers, leaning with the sway, brightness
+   streaming upward through the shells. Brightness
+   breathes, a crest of light travels along the curtain,
+   and every ~52 s a substorm surge swells the oval
+   equatorward and blooms before settling back to quiet.
+   The inner shells burn emerald with a brighter
+   equatorward shoulder (the ISS lower border, riding
+   the same wave, feathered, never a drawn line); the
+   outer shells thin out through aqua into violet and
+   crimson. No closed ribbon geometry, no presence
+   threshold, no floor line: every edge dissolves.
+   uDetail drops the fine ray octave on weak GPUs
+   (quality watchdog). ---- */
 function auroraGeometry(){
   var shells=[
     {r:1.020,w:0.62},{r:1.055,w:0.95},
@@ -1158,11 +1166,41 @@ var auroraMat=new THREE.ShaderMaterial({
        each other warp the oval and modulate its density;
        nothing is ever thresholded into a contour */
     '  float foldA=fbm3(vLocalDir*(2.05+layer*0.55)',
-    '    +vec3(t*0.016,-t*0.010,t*0.013)+phase);',
+    '    +vec3(t*0.042,-t*0.027,t*0.034)+phase);',
     '  float foldB=noise3(vLocalDir*4.55',
-    '    +vec3(-t*0.021,t*0.014,-t*0.017)-phase);',
-    '  float silk=0.22+1.28*pow(clamp(foldA*0.64+foldB*0.36,',
-    '    0.0,1.0),1.55);',
+    '    +vec3(-t*0.052,t*0.036,-t*0.044)-phase);',
+    '  float silk=0.16+1.45*pow(clamp(foldA*0.64+foldB*0.36,',
+    '    0.0,1.0),1.60);',
+    /* magnetic longitude around the pole, the coordinate
+       the curtain waves travel along */
+    '  vec3 t1=normalize(cross(poleL,',
+    '    abs(poleL.y)<0.9?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0)));',
+    '  vec3 t2=cross(poleL,t1);',
+    '  float ang=atan(dot(vLocalDir,t2),dot(vLocalDir,t1));',
+    /* the dance: three travelling waves run around the
+       oval in opposing directions; upper shells lag the
+       lower (wPh) and swing wider, so the veil shears
+       and sways instead of turning as one rigid ring.
+       Periods are timelapse-elegant, never a flicker */
+    '  float wPh=hemi*2.1-layer*1.15;',
+    '  float wave=(sin(ang*3.0-t*0.30+wPh)*0.034',
+    '    +sin(ang*5.0+t*0.21+wPh*1.7+foldA*2.6)*0.020',
+    '    +sin(ang*8.0-t*0.42+wPh*0.6)*0.010)',
+    '    *(0.80+0.45*layer);',
+    /* substorm: a slow surge every ~52 s -- the oval
+       swells equatorward, rays sharpen, brightness
+       blooms, then everything settles back to quiet;
+       hemispheres offset so they never pulse in lockstep */
+    '  float subPhase=fract((t+(hemi>0.0?0.0:17.0))/52.0);',
+    '  float substorm=smoothstep(0.02,0.20,subPhase)',
+    '    *(1.0-smoothstep(0.34,0.58,subPhase));',
+    /* breathing plus a crest of light travelling along
+       the curtain, folded into one dance envelope */
+    '  float breath=0.88+0.12*sin(t*0.50',
+    '    +1.6*sin(t*0.15)+hemi*1.3);',
+    '  float sweep=0.84+0.28*(0.5+0.5*sin(ang*2.0-t*0.40',
+    '    +foldA*5.0+wPh));',
+    '  float dance=breath*sweep*(1.0+0.65*substorm);',
     /* magnetic local time: the oval swells toward midnight
        and burns brightest there, as the real one does */
     '  vec3 L=normalize(uSunDir);',
@@ -1171,33 +1209,40 @@ var auroraMat=new THREE.ShaderMaterial({
     '  float midnight=dot(dH/max(length(dH),0.001),',
     '    aH/max(length(aH),0.001));',
     '  float centre=0.335+layer*0.045+midnight*0.045',
-    '    +(foldA-0.5)*0.17+(foldB-0.5)*0.07;',
-    '  float width=0.165+0.075*foldB+layer*0.030;',
+    '    +wave+substorm*0.045',
+    '    +(foldA-0.5)*0.13+(foldB-0.5)*0.05;',
+    /* the curtain thickens and thins along its length as
+       it moves, and widens while a substorm surge lasts */
+    '  float width=(0.165+0.075*foldB+layer*0.030)',
+    '    *(1.0+0.30*substorm)',
+    '    *(0.92+0.16*(0.5+0.5*sin(ang*4.0+t*0.24+foldB*4.0)));',
     '  float band=exp(-pow((colat-centre)/width,2.0));',
     /* feathered equatorward shoulder: the lower border
-       glows a little stronger, spread over a wide arc */
+       rides the same travelling wave and brightens as a
+       crest passes, always spread over a wide soft arc */
     '  float shoulder=exp(-pow((colat-centre-width*0.55)',
-    '    /(width*0.42),2.0))*0.38*(1.0-layer*0.55);',
+    '    /(width*0.46),2.0))*0.46*(1.0-layer*0.55)',
+    '    *(0.70+0.55*(0.5+0.5*sin(ang*3.0-t*0.30+1.1+wPh)));',
     /* polar-cap veil so the middle is mist, not a hole */
     '  float veil=exp(-pow(colat/(0.44+layer*0.09),2.0))',
     '    *0.17*(1.0-layer*0.45);',
     '  float presence=band+shoulder+veil;',
     /* vertical ray structure: longitude streaks stretched
-       through every shell, warped by the same folds */
-    '  vec3 t1=normalize(cross(poleL,',
-    '    abs(poleL.y)<0.9?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0)));',
-    '  vec3 t2=cross(poleL,t1);',
-    '  float ang=atan(dot(vLocalDir,t2),dot(vLocalDir,t1));',
-    '  vec3 rayCoord=vec3(cos(ang)*7.5,sin(ang)*7.5,',
+       through every shell, leaning as the curtain sways,
+       brightness streaming upward through the layers;
+       rays sharpen while a substorm surge lasts */
+    '  float rayAng=ang+layer*0.05*sin(t*0.28+ang*2.0+hemi);',
+    '  vec3 rayCoord=vec3(cos(rayAng)*7.5,sin(rayAng)*7.5,',
     '    hemi*3.1+layer*0.55)+(foldA-0.5)*1.35;',
     '  float ray=noise3(rayCoord',
-    '    +vec3(t*0.024,-t*0.017,layer*0.35));',
-    '  float rays=0.58+0.78*pow(ray,1.85);',
+    '    +vec3(t*0.055,-t*0.040,layer*0.35));',
+    '  float rays=0.42+(0.95+0.45*substorm)*pow(ray,2.10);',
+    '  rays*=0.90+0.22*sin(layer*4.2-t*1.10+ang*3.0);',
     '  if(uDetail>0.8){',
-    '    float rayFine=noise3(vec3(cos(ang)*16.0,',
-    '      sin(ang)*16.0,hemi*6.2+layer*0.8)',
-    '      +(foldB-0.5)*1.8+vec3(-t*0.036,t*0.028,0.0));',
-    '    rays+=0.30*pow(rayFine,2.0);}',
+    '    float rayFine=noise3(vec3(cos(rayAng)*16.0,',
+    '      sin(rayAng)*16.0,hemi*6.2+layer*0.8)',
+    '      +(foldB-0.5)*1.8+vec3(-t*0.085,t*0.066,0.0));',
+    '    rays+=0.34*pow(rayFine,2.0);}',
     /* brightest over the night hemisphere */
     '  float ndl=dot(vWorldDir,L);',
     '  float nightVis=mix(1.0,0.10,smoothstep(-0.28,0.30,ndl));',
@@ -1216,11 +1261,11 @@ var auroraMat=new THREE.ShaderMaterial({
     '  vec3 crown=mix(vec3(0.48,0.24,0.82),',
     '    vec3(0.78,0.20,0.38),crest*0.65);',
     '  col=mix(col,crown,smoothstep(0.48,0.98,',
-    '    layer+crest*0.22));',
+    '    layer+crest*0.22+substorm*0.16));',
     '  col=mix(col,vec3(0.82,0.30,0.48),',
     '    shoulder*crest*0.30);',
     '  float glow=presence*silk*rays*nightVis*midnightBoost',
-    '    *volume*vLayer.y*uIntensity*0.155;',
+    '    *volume*vLayer.y*uIntensity*dance*0.19;',
     '  if(glow<0.0012)discard;',
     '  gl_FragColor=vec4(col*glow,clamp(glow,0.0,0.85));',
     '}'].join('\n'),
