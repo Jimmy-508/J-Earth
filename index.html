@@ -1044,8 +1044,8 @@ function atmoMaterial(strength,scale){
       '  col=mix(col,vec3(1.05,0.88,0.64),',
       '    contact*term*clamp(0.5-h,0.0,1.0)*0.55);',
       '  col+=vec3(1.02,0.62,0.32)*phase*term*0.60;',
-      '  col=mix(col,vec3(0.24,0.95,0.52),',
-      '    nightF*exp(-h*h*5.0)*0.30);',
+      '  col=mix(col,vec3(0.34,0.60,0.43),',
+      '    nightF*exp(-h*h*5.0)*0.20);',
       '  float a=halo*uStrength*',
       '    (0.06+day*0.52+term*0.52+ember*0.16+nightF*0.12)',
       '    *(0.78+0.40*clamp(phase,0.0,1.4));',
@@ -1065,37 +1065,33 @@ var atmoInner=new THREE.Mesh(new THREE.SphereGeometry(R*1.10,72,48),
   atmoMaterial(0.46,0.026));
 atmoInner.renderOrder=6;scene.add(atmoInner);
 
-/* ---- aurora: real curtains standing over the poles,
-   not a glowing shell. Three vertical ribbon meshes per
-   hemisphere follow the auroral oval (magnetic latitude
-   ~62-70 deg, brightest near 67), rising 0.07-0.12 R
-   above the surface so edge-on the curtain visibly
-   stands over the limb with height and folds, and from
-   above it reads as a waving oval ring around the pole.
-   The vertex shader runs travelling fold waves around
-   the oval (upper edge lagging and swinging wider, so
-   the cloth shears), drifts organic fold noise through
-   it, swells the oval equatorward toward magnetic
-   midnight and during substorms, and lets the top edge
-   reach uneven heights along its length. The fragment
-   shader paints fine vertical ray streaks stretched
-   along the curtain and streaming upward, a bright
-   sharp lower border, emerald body thinning through
-   aqua into a violet-crimson crown, bright arcs and dim
-   gaps travelling slowly, edge-on folds brightening
-   like a longer path through glowing air. Night side
-   only; breathing plus a ~52 s substorm surge.
-   uDetail drops the fine ray octave on weak GPUs
-   (quality watchdog). ---- */
+/* ---- aurora: a thin, diffuse band hugging the upper
+   atmosphere, as ISS photographs show it -- real aurora
+   lives at 100-300 km, only 0.02-0.05 R tall, so these
+   ribbons stay low and translucent instead of standing
+   like solid curtains. Three irregularly spaced ribbons
+   per hemisphere follow the auroral oval (magnetic
+   latitude ~62-70 deg) with uneven heights and weights.
+   Brightness varies hugely along the oval: one or two
+   pale grey-green arcs near magnetic midnight, long dim
+   stretches and true gaps elsewhere, nothing on the day
+   side; the bright segments drift and wax/wane over
+   minutes, and the ribbon height collapses inside the
+   gaps so no spikes stand where the light is absent.
+   Edges are feathered top and bottom, rays are fine and
+   faint, colour is desaturated grey-green with only a
+   whisper of mauve at the crown. Breathing plus a ~52 s
+   substorm surge. uDetail drops the fine ray octave on
+   weak GPUs (quality watchdog). ---- */
 /* geomagnetic pole, offset from the rotation pole */
 var MAG_POLE=new THREE.Vector3(0,1,0).applyQuaternion(
   new THREE.Quaternion().setFromEuler(
     new THREE.Euler(0.17,0.45,0.08))).normalize();
 function auroraGeometry(){
   var curtains=[
-    {colat:0.345,h:0.095,w:0.55,seed:3.1},
-    {colat:0.400,h:0.120,w:1.00,seed:11.7},
-    {colat:0.465,h:0.072,w:0.48,seed:23.9}];
+    {colat:0.350,h:0.025,w:0.38,seed:3.1},
+    {colat:0.404,h:0.039,w:0.72,seed:11.7},
+    {colat:0.483,h:0.019,w:0.26,seed:23.9}];
   var COLS=320,ROWS=22;
   var pos=[],dir=[],tan=[],lon=[],data=[],misc=[],idx=[],base=0;
   [1,-1].forEach(function(hemi){
@@ -1121,7 +1117,7 @@ function auroraGeometry(){
             .addScaledVector(ring,cc).normalize();
           var lg=new THREE.Vector3()
             .addScaledVector(t1,-su).addScaledVector(t2,cu2);
-          pos.push(d.x*R*1.018,d.y*R*1.018,d.z*R*1.018);
+          pos.push(d.x*R*1.011,d.y*R*1.011,d.z*R*1.011);
           dir.push(d.x,d.y,d.z);
           tan.push(tg.x,tg.y,tg.z);
           lon.push(lg.x,lg.y,lg.z);
@@ -1188,34 +1184,38 @@ var auroraMat=new THREE.ShaderMaterial({
        Organic fold noise drifts through on top. */
     '  float lag=v*1.35;',
     '  float ph=seed*1.7+hemi*2.1;',
-    '  float wave=sin(u*3.0-t*0.32+ph-lag)*0.030',
-    '    +sin(u*5.0+t*0.21+ph*1.7-lag*1.4)*0.019',
-    '    +sin(u*9.0-t*0.48+ph*0.6-lag*0.8)*0.009',
-    '    +sin(u*14.0+t*0.62+ph*2.3-lag*1.8)*0.0045;',
+    '  float wave=sin(u*3.0-t*0.20+ph-lag)*0.016',
+    '    +sin(u*5.0+t*0.13+ph*1.7-lag*1.4)*0.010',
+    '    +sin(u*9.0-t*0.30+ph*0.6-lag*0.8)*0.005',
+    '    +sin(u*14.0+t*0.38+ph*2.3-lag*1.8)*0.0025;',
     '  float foldN=noise3(vec3(cos(u)*2.6,sin(u)*2.6,',
     '    seed+t*0.045))-0.5;',
-    '  wave+=foldN*0.055*(0.7+0.6*substorm);',
+    '  wave+=foldN*0.027*(0.7+0.6*substorm);',
     '  wave*=0.62+0.55*v;',
     /* fold slope tilts the normal, so folds catch the
        edge-on brightening in the fragment shader */
-    '  float dwave=(cos(u*3.0-t*0.32+ph-lag)*0.090',
-    '    +cos(u*5.0+t*0.21+ph*1.7-lag*1.4)*0.095',
-    '    +cos(u*9.0-t*0.48+ph*0.6-lag*0.8)*0.081',
-    '    +cos(u*14.0+t*0.62+ph*2.3-lag*1.8)*0.063)',
+    '  float dwave=(cos(u*3.0-t*0.20+ph-lag)*0.048',
+    '    +cos(u*5.0+t*0.13+ph*1.7-lag*1.4)*0.050',
+    '    +cos(u*9.0-t*0.30+ph*0.6-lag*0.8)*0.045',
+    '    +cos(u*14.0+t*0.38+ph*2.3-lag*1.8)*0.035)',
     '    *(0.62+0.55*v);',
     /* oval swells equatorward toward midnight, and
        expands while a substorm surge lasts */
-    '  float dColat=wave+midnight*0.038+substorm*0.034;',
+    '  float dColat=wave+midnight*0.030+substorm*0.026;',
     /* top edge reaches uneven heights along the curtain */
-    '  float hVar=0.72+0.55*noise3(vec3(cos(u)*3.4,',
-    '    sin(u)*3.4,seed*1.3-t*0.03));',
-    '  hVar*=1.0+0.18*substorm;',
-    '  float alt=1.018+v*aMisc.x*hVar;',
+    '  float segN=fbm3(vec3(cos(u)*1.55,sin(u)*1.55,',
+    '    seed*0.7+t*0.020));',
+    '  float seg=pow(smoothstep(0.26,0.74,segN),1.25);',
+    '  float hVar=(0.30+0.85*seg)',
+    '    *(0.78+0.38*noise3(vec3(cos(u)*3.4,',
+    '    sin(u)*3.4,seed*1.3-t*0.02)));',
+    '  hVar*=1.0+0.12*substorm;',
+    '  float alt=1.011+v*aMisc.x*hVar;',
     '  vec3 p=aDir*(uRadius*alt)',
     '    +aTan*(dColat*uRadius*alt);',
     /* slight longitudinal sway, top trailing behind */
-    '  p+=aLon*(sin(u*4.0+t*0.26+ph-lag*1.2)',
-    '    *0.010*v*uRadius);',
+    '  p+=aLon*(sin(u*4.0+t*0.16+ph-lag*1.2)',
+    '    *0.005*v*uRadius);',
     '  vec3 n=normalize(aTan-aLon*dwave*1.15);',
     '  vNormalW=normalize(mat3(modelMatrix)*n);',
     '  vec4 w=modelMatrix*vec4(p,1.0);',
@@ -1236,56 +1236,59 @@ var auroraMat=new THREE.ShaderMaterial({
     /* bright arcs and dim gaps travel slowly along the
        curtain; it is never a uniform ring */
     '  float patchN=fbm3(vec3(cos(u)*1.55,sin(u)*1.55,',
-    '    vSeed*0.7+t*0.028));',
-    '  float arcPatch=0.38+0.75*smoothstep(0.30,0.78,patchN);',
+    '    vSeed*0.7+t*0.020));',
+    '  float arcPatch=0.03+1.50*pow(',
+    '    smoothstep(0.26,0.74,patchN),1.25);',
+    '  float patch2=noise3(vec3(cos(u)*3.9,sin(u)*3.9,',
+    '    vSeed*1.9-t*0.013));',
+    '  arcPatch*=0.45+0.85*smoothstep(0.25,0.80,patch2);',
     /* vertical ray streaks: fine noise stretched along
        the height, leaning as the curtain sways,
        brightness streaming upward through the rays */
-    '  float lean=u+v*0.10*sin(t*0.30+u*2.0+vHemi)+v*0.05;',
-    '  float rayN=noise3(vec3(cos(lean)*15.0,',
-    '    sin(lean)*15.0,vSeed+v*0.42-t*0.055));',
-    '  float rays=0.30+1.35*pow(rayN,2.6);',
+    '  float lean=u+v*0.06*sin(t*0.18+u*2.0+vHemi)+v*0.03;',
+    '  float rayN=noise3(vec3(cos(lean)*23.0,',
+    '    sin(lean)*23.0,vSeed+v*0.30-t*0.030));',
+    '  float rays=0.82+0.34*pow(rayN,2.0);',
     '  if(uDetail>0.8){',
-    '    float rayF=noise3(vec3(cos(lean)*31.0,',
-    '      sin(lean)*31.0,vSeed*1.7+v*0.8+t*0.04));',
-    '    rays+=0.45*pow(rayF,2.0);}',
-    '  rays*=0.88+0.24*sin(v*7.0-t*1.15+u*3.0+vSeed);',
+    '    float rayF=noise3(vec3(cos(lean)*46.0,',
+    '      sin(lean)*46.0,vSeed*1.7+v*0.55+t*0.022));',
+    '    rays+=0.10*pow(rayF,2.0);}',
+    '  rays*=0.94+0.10*sin(v*5.0-t*0.55+u*3.0+vSeed);',
     /* sharp bright lower border, body decaying upward,
        crown dissolving before the top edge */
-    '  float border=exp(-pow((v-0.050)/0.115,2.0));',
-    '  float body=exp(-v*1.50);',
-    '  float profile=(border*1.02+body*1.32)',
-    '    *smoothstep(1.0,0.78,v)',
-    '    *(0.55+0.45*smoothstep(0.0,0.05,v));',
+    '  float border=exp(-pow((v-0.22)/0.42,2.0));',
+    '  float body=exp(-v*0.85);',
+    '  float profile=(border*0.40+body*0.72)',
+    '    *smoothstep(1.0,0.35,v)',
+    '    *smoothstep(0.0,0.28,v);',
     /* ISS palette: emerald floor, aqua body, violet to
        crimson crown where rays crest and substorms hit */
-    '  vec3 col=mix(vec3(0.16,1.00,0.42),',
-    '    vec3(0.10,0.82,0.66),smoothstep(0.08,0.45,v));',
-    '  vec3 crown=mix(vec3(0.42,0.26,0.90),',
-    '    vec3(0.85,0.22,0.42),0.35+0.40*vSubstorm);',
-    '  col=mix(col,crown,smoothstep(0.50,0.98,v)',
-    '    *(0.45+0.45*clamp(rays-0.30,0.0,1.0)));',
-    '  col=mix(col,vec3(0.62,1.00,0.58),border*0.45);',
+    '  vec3 col=mix(vec3(0.48,0.72,0.52),',
+    '    vec3(0.42,0.64,0.55),smoothstep(0.10,0.50,v));',
+    '  vec3 crown=mix(vec3(0.44,0.36,0.52),',
+    '    vec3(0.58,0.36,0.42),0.35+0.40*vSubstorm);',
+    '  col=mix(col,crown,smoothstep(0.58,1.0,v)',
+    '    *(0.16+0.22*clamp(rays-0.74,0.0,1.0)));',
+    '  col=mix(col,vec3(0.58,0.72,0.55),border*0.30);',
     /* night side only, brightest toward midnight */
-    '  float nightVis=mix(1.0,0.04,',
-    '    smoothstep(-0.30,0.32,vNight));',
-    '  float midnightBoost=0.62+0.58*',
-    '    smoothstep(-0.75,0.95,vMidnight);',
+    '  float nightVis=1.0-smoothstep(-0.18,0.16,vNight);',
+    '  float midnightBoost=0.10+1.15*pow(',
+    '    smoothstep(-0.85,0.95,vMidnight),1.6);',
     /* looking along the curtain crosses more glowing
        air: edge-on folds and the far limb burn brighter */
     '  vec3 V=normalize(cameraPosition-vWorldPos);',
     '  float facing=abs(dot(normalize(vNormalW),V));',
-    '  float volume=mix(1.75,1.00,pow(facing,0.65));',
+    '  float volume=mix(1.32,1.00,pow(facing,0.65));',
     /* breathing, a crest travelling along the curtain,
        substorm bloom */
-    '  float breath=0.88+0.12*sin(t*0.50',
-    '    +1.6*sin(t*0.15)+vHemi*1.3);',
-    '  float sweep=0.86+0.26*(0.5+0.5*sin(u*2.0-t*0.40',
+    '  float breath=0.90+0.10*sin(t*0.32',
+    '    +1.6*sin(t*0.10)+vHemi*1.3);',
+    '  float sweep=0.88+0.22*(0.5+0.5*sin(u*2.0-t*0.22',
     '    +patchN*5.0+vSeed));',
-    '  float dance=breath*sweep*(1.0+0.70*vSubstorm);',
+    '  float dance=breath*sweep*(1.0+0.45*vSubstorm);',
     '  float glow=profile*arcPatch*rays*nightVis',
     '    *midnightBoost*volume*vWeight*uIntensity',
-    '    *dance*0.60;',
+    '    *dance*2.05;',
     '  if(glow<0.0015)discard;',
     '  gl_FragColor=vec4(col*glow,clamp(glow,0.0,0.9));',
     '}'].join('\n'),
