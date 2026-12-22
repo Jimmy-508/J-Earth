@@ -826,7 +826,9 @@ function realCloudMaterial(shadow){
       '  float dens=texture2D(uMap,uv).r;',
       '  float alpha=smoothstep(0.14,0.82,dens);',
       '  if(uShadow>0.5){',
-      '    float sh=alpha*0.30*clamp(ndl*0.7+0.45,0.0,1.0);',
+      /* cloud shadows belong to daylight; never let the
+         multiply shell eat the city lights after sunset */
+      '    float sh=alpha*0.30*clamp(ndl*1.5+0.22,0.0,1.0);',
       '    gl_FragColor=vec4(vec3(1.0-sh),1.0);return;}',
       /* wrapped diffuse: light leaks a little past the
          geometric terminator, as scattered sky light does */
@@ -846,7 +848,9 @@ function realCloudMaterial(shadow){
       '  vec3 V=normalize(cameraPosition-vWorldPos);',
       '  float fwd=pow(clamp(dot(V,-L)*0.5+0.5,0.0,1.0),5.0);',
       '  col+=fwd*alpha*(1.0-alpha)*vec3(0.55,0.42,0.30);',
-      '  float a=alpha*0.94*clamp(0.40+diffuse+term*0.55,0.40,1.0);',
+      /* thinner after dark: city light diffuses up through
+         the deck instead of being painted over by it */
+      '  float a=alpha*0.94*clamp(0.24+diffuse+term*0.55,0.24,1.0);',
       '  gl_FragColor=vec4(col,a);',
       '}'].join('\n'),
     transparent:true,depthWrite:false,
@@ -888,7 +892,8 @@ var earthDayTex=loadTex(TEX_DATA['earth-day.jpg'],'#1a3a5f',
 var earthNightTex=loadTex(TEX_DATA['earth-night.jpg'],'#05070f');
 var earthMat=new THREE.ShaderMaterial({
   uniforms:{uMap:{value:earthDayTex},uNight:{value:earthNightTex},
-    uSunDir:{value:SUN_DIR},uTime:{value:0}},
+    uSunDir:{value:SUN_DIR},uTime:{value:0},uClock:{value:0},
+    uMotion:{value:REDUCED?0:1}},
   vertexShader:[
     'varying vec2 vUv;varying vec3 vDir;varying vec3 vNormalW;varying vec3 vWorldPos;',
     'void main(){vUv=uv;vDir=normalize(position);',
@@ -898,8 +903,23 @@ var earthMat=new THREE.ShaderMaterial({
   fragmentShader:[
     'uniform sampler2D uMap;uniform sampler2D uNight;',
     'uniform vec3 uSunDir;uniform float uTime;',
+    'uniform float uClock;uniform float uMotion;',
     'varying vec2 vUv;varying vec3 vDir;varying vec3 vNormalW;varying vec3 vWorldPos;',
     NOISE_GLSL,
+    /* The night map arrives sRGB-decoded, so a mid-bright
+       city pixel is only a few hundredths in linear space
+       and any plain threshold erases it (that is how the
+       lights vanished). Work back in display space, keep
+       the warm excess that separates sodium/LED clusters
+       from the blue land/ocean base, and lift the small
+       values with a soft power curve instead. */
+    'float citySignal(vec2 uv,float bias){',
+    '  vec3 s=pow(texture2D(uNight,uv,bias).rgb,vec3(0.4545));',
+    '  float warm=max(s.r-max(s.g*0.72,s.b*0.95)-0.018,0.0);',
+    '  float lum=max(dot(s,vec3(0.42,0.38,0.20))-0.055,0.0);',
+    '  float warmGate=smoothstep(0.72,1.28,s.r/(s.b+0.02));',
+    '  return max(warm*1.70,lum*0.85*warmGate);',
+    '}',
     'void main(){',
     '  vec3 dirL=normalize(vDir);',
     '  vec3 tex=texture2D(uMap,vUv).rgb;',
@@ -918,16 +938,31 @@ var earthMat=new THREE.ShaderMaterial({
     '  float ndl=dot(N,L);',
     /* wrapped diffuse: scattered skylight past the terminator */
     '  float diffuse=pow(clamp((ndl+0.13)/1.13,0.0,1.0),1.14);',
-    '  vec3 col=albedo*(0.042+1.22*diffuse);',
-    '  col+=albedo*vec3(0.014,0.026,0.055)*(1.0-diffuse);',
-    /* real night lights, kindling through the twilight band */
-    '  float night=1.0-smoothstep(-0.20,0.05,ndl);',
-    '  if(night>0.01){',
-    '    vec3 nl=texture2D(uNight,vUv).rgb;',
-    '    vec3 lights=max(nl-vec3(0.018,0.022,0.035),vec3(0.0));',
-    '    col+=lights*night*4.4;',
-    '    col+=pow(max(dot(lights,vec3(0.333)),0.0),1.6)',
-    '      *night*vec3(1.0,0.66,0.34)*1.4;',
+    '  vec3 col=albedo*(0.052+1.22*diffuse);',
+    '  col+=albedo*vec3(0.020,0.034,0.070)*(1.0-diffuse);',
+    /* real night lights, kindling through the twilight band:
+       first a whisper just after sunset, full strength once
+       the sun is well below the local horizon */
+    '  float night=pow(1.0-smoothstep(-0.24,0.045,ndl),1.12);',
+    '  if(night>0.003){',
+    /* mip bias counters dilution: on a phone the whole
+       night hemisphere is a few hundred pixels, so
+       one-pixel towns average into the black unless the
+       core reads a sharper mip than the screen asks for */
+    /* a sharpened mip for the core, a blurred mip for
+       the halo: two samples instead of a tap kernel */
+    '    float core=citySignal(vUv,-0.85);',
+    '    float halo=citySignal(vUv,2.1);',
+    /* barely-there twinkle, stronger in the bright cores,
+       never a strobe; frozen under reduced motion */
+    '    float twPhase=hash3(floor(vDir*260.0));',
+    '    float twinkle=1.0+uMotion*(0.045+0.10*smoothstep(0.08,0.42,core))',
+    '      *sin(uClock*(1.6+twPhase*2.4)+twPhase*43.7);',
+    '    float city=pow(core,0.62)*1.62*twinkle;',
+    '    float cityGlow=pow(halo,0.55)*0.34;',
+    '    vec3 cityCol=mix(vec3(1.0,0.52,0.18),',
+    '      vec3(1.0,0.80,0.50),smoothstep(0.10,0.55,core));',
+    '    col+=(cityCol*city+vec3(1.0,0.58,0.24)*cityGlow)*night;',
     '  }',
     '  float fres=pow(1.0-max(dot(N,V),0.0),3.2);',
     /* terminator colour: gold band, ember core just past it */
@@ -1030,174 +1065,166 @@ var atmoInner=new THREE.Mesh(new THREE.SphereGeometry(R*1.10,72,48),
   atmoMaterial(0.46,0.026));
 atmoInner.renderOrder=6;scene.add(atmoInner);
 
-/* ---- aurora: multi-layer closed curtains (after
-   J-Cosmos). Five nested, continuous 360-degree sinuous
-   ribbons per pole, standing from ~1.01R to ~1.16R, so
-   the curtains have real height and parallax at the limb
-   instead of paint on a shell. Integer harmonics in phi
-   make every ribbon weld shut with no seam or cut end;
-   the shader samples 3D direction noise (no UV seam),
-   with a bright lower floor, ray filaments, spire fade,
-   night-side visibility and grazing fold feathering.
-   Palette: emerald -> aqua -> violet/crimson crown, rose
-   lower edge on energetic crests. uDetail drops the fine
-   ray octave on weak GPUs (quality watchdog). ---- */
+/* ---- aurora: a diffuse silk veil, not a wire ring.
+   Four broad polar-cap shells hang over each magnetic
+   pole from ~1.02R to ~1.15R. The shader paints a wide
+   Gaussian auroral oval on every shell -- centre and
+   width warped by slow fbm so the band breathes and
+   folds like cloth, a faint veil filling the polar cap
+   so there is never a hard donut hole, and longitude
+   ray structure stretched through the layers so faint
+   vertical streaks shimmer inside the mist. The inner
+   shells burn emerald with a brighter equatorward
+   shoulder (the ISS lower border, feathered, never a
+   drawn line); the outer shells thin out through aqua
+   into violet and crimson. No closed ribbon geometry,
+   no presence threshold, no floor line: every edge
+   dissolves. uDetail drops the fine ray octave on weak
+   GPUs (quality watchdog). ---- */
 function auroraGeometry(){
-  var ribbons=[
-    {hemi:1,colat:0.28,fold:0.040,k1:2,k2:5,k3:7,hMin:1.012,hMax:1.132,seed:1.13,speed:0.82},
-    {hemi:1,colat:0.33,fold:0.052,k1:3,k2:6,k3:9,hMin:1.011,hMax:1.164,seed:2.71,speed:1.05},
-    {hemi:1,colat:0.37,fold:0.048,k1:2,k2:4,k3:8,hMin:1.012,hMax:1.148,seed:4.39,speed:0.94},
-    {hemi:1,colat:0.41,fold:0.056,k1:3,k2:7,k3:10,hMin:1.013,hMax:1.138,seed:6.17,speed:1.18},
-    {hemi:1,colat:0.45,fold:0.042,k1:2,k2:5,k3:11,hMin:1.014,hMax:1.124,seed:8.53,speed:0.74},
-    {hemi:-1,colat:0.29,fold:0.042,k1:2,k2:5,k3:8,hMin:1.012,hMax:1.134,seed:10.7,speed:0.85},
-    {hemi:-1,colat:0.34,fold:0.054,k1:3,k2:6,k3:9,hMin:1.011,hMax:1.162,seed:12.9,speed:1.08},
-    {hemi:-1,colat:0.38,fold:0.046,k1:2,k2:4,k3:7,hMin:1.012,hMax:1.146,seed:14.6,speed:0.92},
-    {hemi:-1,colat:0.42,fold:0.052,k1:3,k2:7,k3:10,hMin:1.013,hMax:1.136,seed:16.4,speed:1.15},
-    {hemi:-1,colat:0.46,fold:0.040,k1:2,k2:5,k3:11,hMin:1.014,hMax:1.122,seed:18.8,speed:0.78}
-  ];
-  /* geomagnetic pole offset from the rotation pole */
-  var magTilt=new THREE.Quaternion()
-    .setFromEuler(new THREE.Euler(0.17,0.45,0.08));
-  var segsAlong=128,segsHeight=8;
-  var pos=[],nor=[],uvs=[],meta=[],idx=[];
-  var base=0,tmp=new THREE.Vector3();
-  ribbons.forEach(function(rib){
-    for(var i=0;i<=segsAlong;i++){
-      var u=i/segsAlong,phi=u*Math.PI*2;
-      var fold=Math.sin(phi*rib.k1+rib.seed)*rib.fold
-        +Math.cos(phi*rib.k2-rib.seed*1.3)*rib.fold*0.48
-        +Math.sin(phi*rib.k3+rib.seed*0.7)*rib.fold*0.22;
-      var colat=clamp(rib.colat+fold,0.18,0.56);
-      var sinC=Math.sin(colat),cosC=Math.cos(colat)*rib.hemi;
-      var dir=new THREE.Vector3(sinC*Math.cos(phi),cosC,
-        sinC*Math.sin(phi)).applyQuaternion(magTilt).normalize();
-      var crest=0.74+0.26*Math.sin(phi*rib.k2+rib.seed)
-        *Math.cos(phi*rib.k1-rib.seed*0.8);
-      var localMax=rib.hMin+(rib.hMax-rib.hMin)*crest;
-      for(var j=0;j<=segsHeight;j++){
-        var v=j/segsHeight;
-        var r=R*(rib.hMin+(localMax-rib.hMin)*v);
-        tmp.copy(dir).multiplyScalar(r);
-        pos.push(tmp.x,tmp.y,tmp.z);
-        nor.push(dir.x,dir.y,dir.z);
-        uvs.push(u,v);
-        meta.push(rib.seed,rib.speed);
+  var shells=[
+    {r:1.020,w:0.62},{r:1.055,w:0.95},
+    {r:1.095,w:0.82},{r:1.145,w:0.45}];
+  var pos=[],nor=[],uvs=[],layer=[],idx=[],base=0;
+  shells.forEach(function(sh,si){
+    /* polar caps only, both hemispheres: the fragment
+       shader never runs over the equator or the day disc */
+    [1,-1].forEach(function(hemi){
+      var g=new THREE.SphereGeometry(R*sh.r,72,26,
+        0,Math.PI*2,0,1.08);
+      if(hemi<0)g.rotateX(Math.PI);
+      var gp=g.attributes.position,gn=g.attributes.normal,
+          gu=g.attributes.uv,gi=g.index.array;
+      for(var i=0;i<gp.count;i++){
+        pos.push(gp.getX(i),gp.getY(i),gp.getZ(i));
+        nor.push(gn.getX(i),gn.getY(i),gn.getZ(i));
+        uvs.push(gu.getX(i),gu.getY(i));
+        layer.push(si/(shells.length-1),sh.w,si*1.37);
       }
-    }
-    var row=segsHeight+1;
-    for(var a=0;a<segsAlong;a++)for(var b=0;b<segsHeight;b++){
-      var p0=base+a*row+b,p1=base+(a+1)*row+b;
-      var p2=p1+1,p3=p0+1;
-      idx.push(p0,p1,p3,p1,p2,p3);
-    }
-    base+=(segsAlong+1)*row;
+      for(var j=0;j<gi.length;j++)idx.push(base+gi[j]);
+      base+=gp.count;
+      g.dispose();
+    });
   });
   var geo=new THREE.BufferGeometry();
   geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
   geo.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
   geo.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
-  geo.setAttribute('aMeta',new THREE.Float32BufferAttribute(meta,2));
+  geo.setAttribute('aLayer',new THREE.Float32BufferAttribute(layer,3));
   geo.setIndex(idx);
   return geo;
 }
+/* geomagnetic pole, offset from the rotation pole */
+var MAG_POLE=new THREE.Vector3(0,1,0).applyQuaternion(
+  new THREE.Quaternion().setFromEuler(
+    new THREE.Euler(0.17,0.45,0.08))).normalize();
 var auroraMat=new THREE.ShaderMaterial({
   uniforms:{uTime:{value:0},uSunDir:{value:SUN_DIR},
-    uIntensity:{value:1.08},uDetail:{value:1}},
+    uIntensity:{value:1.08},uDetail:{value:1},
+    uMagPole:{value:MAG_POLE}},
   vertexShader:[
-    'attribute vec2 aMeta;',
-    'uniform float uTime;',
-    'varying vec2 vUv;varying vec2 vMeta;',
-    'varying vec3 vWorldNormal;varying vec3 vWorldPos;',
-    'varying vec3 vLocalDir;',
+    'attribute vec3 aLayer;',
+    'uniform vec3 uMagPole;',
+    'varying vec3 vLayer;varying vec3 vLocalDir;',
+    'varying vec3 vWorldDir;varying vec3 vWorldPos;',
+    'varying vec3 vWorldNormal;varying vec3 vPoleW;',
     'void main(){',
-    '  vUv=uv;vMeta=aMeta;',
-    '  float seed=aMeta.x;float speed=aMeta.y;',
-    '  float t=uTime*0.20*speed;',
-    '  float phi=uv.x*6.2831853;',
-    '  vec3 radial=normalize(position);',
-    '  vLocalDir=radial;',
-    '  vec3 tA=normalize(cross(radial,',
-    '    abs(radial.y)<0.9?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0)));',
-    '  vec3 tB=cross(radial,tA);',
-    /* integer harmonics: billowing welds shut at phi=0/2pi */
-    '  float wave1=sin(phi*4.0+t*1.10+seed)*0.020;',
-    '  float wave2=cos(phi*7.0-t*0.72+seed*1.6)*0.010;',
-    '  float lift=sin(phi*3.0+t*0.50+seed*0.7)*0.008;',
-    '  float sway=(0.24+0.76*uv.y)*length(position);',
-    '  vec3 disp=position+tA*(wave1*sway)+tB*(wave2*sway)',
-    '    +radial*(lift*uv.y*length(position));',
-    '  vec4 w=modelMatrix*vec4(disp,1.0);',
-    '  vWorldPos=w.xyz;',
+    '  vLayer=aLayer;',
+    '  vLocalDir=normalize(position);',
+    '  vWorldDir=normalize(mat3(modelMatrix)*position);',
     '  vWorldNormal=normalize(mat3(modelMatrix)*normal);',
+    '  vPoleW=normalize(mat3(modelMatrix)*uMagPole);',
+    '  vec4 w=modelMatrix*vec4(position,1.0);',
+    '  vWorldPos=w.xyz;',
     '  gl_Position=projectionMatrix*viewMatrix*w;',
     '}'].join('\n'),
   fragmentShader:[
     'uniform float uTime;uniform vec3 uSunDir;',
     'uniform float uIntensity;uniform float uDetail;',
-    'varying vec2 vUv;varying vec2 vMeta;',
-    'varying vec3 vWorldNormal;varying vec3 vWorldPos;',
-    'varying vec3 vLocalDir;',
+    'uniform vec3 uMagPole;',
+    'varying vec3 vLayer;varying vec3 vLocalDir;',
+    'varying vec3 vWorldDir;varying vec3 vWorldPos;',
+    'varying vec3 vWorldNormal;varying vec3 vPoleW;',
     NOISE_GLSL,
     'void main(){',
-    '  float v=vUv.y;',
-    '  float seed=vMeta.x;float speed=vMeta.y;',
-    '  float t=uTime*0.14*speed;',
-    /* 3D direction noise: continuous curtains, soft gaps,
-       never a hard cut edge */
-    '  vec3 pBase=vLocalDir*4.6',
-    '    +vec3(seed*0.19,-seed*0.13,seed*0.27);',
-    '  float swellA=noise3(pBase+vec3(t*0.28,-t*0.12,t*0.21));',
-    '  float swellB=noise3(pBase*1.85',
-    '    +vec3(-t*0.22,t*0.15,-t*0.19));',
-    '  float swell=swellA*0.62+swellB*0.38;',
-    '  float presence=smoothstep(0.26,0.68,swell);',
-    '  if(presence<0.004)discard;',
-    /* domain-warped vertical ray filaments */
-    '  vec3 warp=vec3(swellA-0.5,(swellB-0.5)*0.4,',
-    '    (swellA-swellB)*0.7)*0.42;',
-    '  float rayA=noise3((vLocalDir+warp)*14.5',
-    '    +vec3(t*0.18,-v*0.85-t*0.32,-t*0.15));',
-    '  float rays=0.55+0.52*pow(rayA,1.55);',
+    '  float layer=vLayer.x;float phase=vLayer.z;',
+    '  float hemi=dot(vLocalDir,uMagPole)>=0.0?1.0:-1.0;',
+    '  vec3 poleL=uMagPole*hemi;',
+    '  vec3 poleW=vPoleW*hemi;',
+    '  float colat=acos(clamp(dot(vLocalDir,poleL),-1.0,1.0));',
+    '  if(colat>1.02)discard;',
+    '  float t=uTime;',
+    /* slow silk folds: two fbm octaves drifting against
+       each other warp the oval and modulate its density;
+       nothing is ever thresholded into a contour */
+    '  float foldA=fbm3(vLocalDir*(2.05+layer*0.55)',
+    '    +vec3(t*0.016,-t*0.010,t*0.013)+phase);',
+    '  float foldB=noise3(vLocalDir*4.55',
+    '    +vec3(-t*0.021,t*0.014,-t*0.017)-phase);',
+    '  float silk=0.22+1.28*pow(clamp(foldA*0.64+foldB*0.36,',
+    '    0.0,1.0),1.55);',
+    /* magnetic local time: the oval swells toward midnight
+       and burns brightest there, as the real one does */
+    '  vec3 L=normalize(uSunDir);',
+    '  vec3 dH=vWorldDir-poleW*dot(vWorldDir,poleW);',
+    '  vec3 aH=-L-poleW*dot(-L,poleW);',
+    '  float midnight=dot(dH/max(length(dH),0.001),',
+    '    aH/max(length(aH),0.001));',
+    '  float centre=0.335+layer*0.045+midnight*0.045',
+    '    +(foldA-0.5)*0.17+(foldB-0.5)*0.07;',
+    '  float width=0.165+0.075*foldB+layer*0.030;',
+    '  float band=exp(-pow((colat-centre)/width,2.0));',
+    /* feathered equatorward shoulder: the lower border
+       glows a little stronger, spread over a wide arc */
+    '  float shoulder=exp(-pow((colat-centre-width*0.55)',
+    '    /(width*0.42),2.0))*0.38*(1.0-layer*0.55);',
+    /* polar-cap veil so the middle is mist, not a hole */
+    '  float veil=exp(-pow(colat/(0.44+layer*0.09),2.0))',
+    '    *0.17*(1.0-layer*0.45);',
+    '  float presence=band+shoulder+veil;',
+    /* vertical ray structure: longitude streaks stretched
+       through every shell, warped by the same folds */
+    '  vec3 t1=normalize(cross(poleL,',
+    '    abs(poleL.y)<0.9?vec3(0.0,1.0,0.0):vec3(1.0,0.0,0.0)));',
+    '  vec3 t2=cross(poleL,t1);',
+    '  float ang=atan(dot(vLocalDir,t2),dot(vLocalDir,t1));',
+    '  vec3 rayCoord=vec3(cos(ang)*7.5,sin(ang)*7.5,',
+    '    hemi*3.1+layer*0.55)+(foldA-0.5)*1.35;',
+    '  float ray=noise3(rayCoord',
+    '    +vec3(t*0.024,-t*0.017,layer*0.35));',
+    '  float rays=0.58+0.78*pow(ray,1.85);',
     '  if(uDetail>0.8){',
-    '    float rayB=noise3((vLocalDir-warp*0.6)*26.0',
-    '      +vec3(-t*0.24,-v*1.15-t*0.44,t*0.20));',
-    '    rays+=0.30*pow(rayB,1.95);}',
-    /* bright lower floor, body fade, spire melt */
-    '  float spire=0.54+0.46*smoothstep(0.18,0.86,swellB);',
-    '  float vN=v/max(0.32,spire);',
-    '  float floorGlow=exp(-pow((vN-0.10)/0.14,2.0))*0.34;',
-    '  float body=smoothstep(0.0,0.09,vN)',
-    '    *(exp(-vN*1.55)*1.05+pow(max(0.0,1.0-vN),2.8)*0.42);',
-    '  float vert=(body+floorGlow)*smoothstep(1.0,0.68,vN);',
+    '    float rayFine=noise3(vec3(cos(ang)*16.0,',
+    '      sin(ang)*16.0,hemi*6.2+layer*0.8)',
+    '      +(foldB-0.5)*1.8+vec3(-t*0.036,t*0.028,0.0));',
+    '    rays+=0.30*pow(rayFine,2.0);}',
     /* brightest over the night hemisphere */
-    '  vec3 N=normalize(vWorldNormal);',
-    '  float ndotl=dot(N,normalize(uSunDir));',
-    '  float nightVis=mix(1.0,0.15,smoothstep(-0.22,0.24,ndotl));',
-    /* grazing column brightening, fold feathering */
+    '  float ndl=dot(vWorldDir,L);',
+    '  float nightVis=mix(1.0,0.10,smoothstep(-0.28,0.30,ndl));',
+    '  float midnightBoost=0.68+0.52*',
+    '    smoothstep(-0.75,0.95,midnight);',
+    /* looking through the veil at a grazing angle crosses
+       more glowing air than looking straight down on it */
     '  vec3 V=normalize(cameraPosition-vWorldPos);',
-    '  float ndv=abs(dot(N,V));',
-    '  float feather=smoothstep(0.015,0.22,ndv);',
-    '  float limbBoost=(0.58+0.88*pow(1.0-ndv,1.30))',
-    '    *mix(0.06,1.0,feather);',
-    /* ISS emission palette */
-    '  float crestE=smoothstep(0.52,0.84,swell);',
-    '  vec3 col=mix(vec3(0.22,0.78,0.48),vec3(0.20,0.66,0.76),',
-    '    smoothstep(0.20,0.52,vN));',
-    '  vec3 topCol=mix(vec3(0.54,0.30,0.78),vec3(0.80,0.24,0.36),',
-    '    crestE*0.64);',
-    '  col=mix(col,topCol,smoothstep(0.40,0.84,vN));',
-    '  col=mix(col,vec3(0.78,0.26,0.50),',
-    '    smoothstep(0.14,0.0,vN)*crestE*0.46);',
-    '  float alpha=presence*rays*vert*nightVis*limbBoost',
-    '    *uIntensity*0.76;',
-    /* diffuse body fill between the ray filaments, so the
-       curtains read as silk volume, not wire rings */
-    '  alpha=alpha*0.85+presence*vert*nightVis*uIntensity*0.14;',
-    '  if(alpha<0.003)discard;',
-    '  gl_FragColor=vec4(clamp(col*alpha*1.48,vec3(0.0),vec3(3.4)),',
-    '    clamp(alpha,0.0,0.92));',
+    '  float ndv=abs(dot(normalize(vWorldNormal),V));',
+    '  float volume=mix(1.28,0.74,pow(ndv,0.70));',
+    /* ISS palette by altitude: emerald floor, aqua body,
+       violet-to-crimson crown where the folds crest */
+    '  float crest=smoothstep(0.55,0.88,foldA*0.6+foldB*0.4);',
+    '  vec3 col=mix(vec3(0.08,0.98,0.40),',
+    '    vec3(0.10,0.78,0.72),smoothstep(0.15,0.65,layer));',
+    '  vec3 crown=mix(vec3(0.48,0.24,0.82),',
+    '    vec3(0.78,0.20,0.38),crest*0.65);',
+    '  col=mix(col,crown,smoothstep(0.48,0.98,',
+    '    layer+crest*0.22));',
+    '  col=mix(col,vec3(0.82,0.30,0.48),',
+    '    shoulder*crest*0.30);',
+    '  float glow=presence*silk*rays*nightVis*midnightBoost',
+    '    *volume*vLayer.y*uIntensity*0.155;',
+    '  if(glow<0.0012)discard;',
+    '  gl_FragColor=vec4(col*glow,clamp(glow,0.0,0.85));',
     '}'].join('\n'),
-  transparent:true,depthWrite:false,side:THREE.DoubleSide,
+  transparent:true,depthWrite:false,side:THREE.FrontSide,
   blending:THREE.CustomBlending,
   blendSrc:THREE.OneFactor,blendDst:THREE.OneFactor});
 if((navigator.hardwareConcurrency||8)<=2||
@@ -3345,7 +3372,8 @@ function animate(){
   camera.lookAt(target);
   camera.updateMatrixWorld();
 
-  if(earthMat)earthMat.uniforms.uTime.value=elapsed*0.02;
+  if(earthMat){earthMat.uniforms.uTime.value=elapsed*0.02;
+    earthMat.uniforms.uClock.value=elapsed;}
   updateClouds(elapsed); /* cloud drift: days, not minutes */
   auroraMat.uniforms.uTime.value=elapsed;
   /* slow substorm breathing over the curtain base level */
