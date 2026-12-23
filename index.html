@@ -170,6 +170,18 @@
      nothing here to hide -- the clock is simply present
      from the first frame, no fade, no cursor */
   body.scr{cursor:none}
+  /* embed (?embed=1, JLS viewing window): pure landscape
+     screensaver -- no clock, no date, no chrome, no error
+     box (the parent is told by postMessage and hides the
+     frame). Touch scrolls the parent page, never the
+     scene: the window must not trap the reader's finger. */
+  body.embed{touch-action:pan-y}
+  body.embed #scene,body.embed #scene canvas{touch-action:pan-y}
+  body.embed #bigclock{display:none}
+  body.embed #err{display:none}
+  body.embed #passName{font-size:clamp(12px,min(4.8vw,9vh),23px)}
+  body.embed .pass-dot{margin-bottom:7px}
+  body.embed .pass-line{margin-top:7px}
   /* roam / clock mode: the pointer rests invisible after
      two still seconds, any movement brings it back */
   body.cursor-hide,body.cursor-hide *{cursor:none!important}
@@ -231,7 +243,8 @@
 <div id="veil"><div class="veil-mark"><span class="veil-sun"></span><span class="veil-line"></span></div></div>
 <script>
 /* screensaver: no veil, ever -- not even for one frame */
-try{if(new URLSearchParams(location.search).get('scr')==='1'){
+try{var _qs=new URLSearchParams(location.search);
+  if(_qs.get('scr')==='1'||_qs.get('embed')==='1'){
   var veilEl=document.getElementById('veil');
   if(veilEl)veilEl.remove();
 }}catch(e){}
@@ -241,8 +254,53 @@ try{if(new URLSearchParams(location.search).get('scr')==='1'){
 <script>
 (function(){
 "use strict";
+/* Embed mode (?embed=1&level=N&aurora=RRGGBB): the JLS
+   Knowledge viewing window. Pure landscape screensaver --
+   no clock, no menu, no buttons, no credit, and no input
+   can move the camera; the scenery a viewer may see is
+   unlocked by level (their average-familiarity level,
+   0-100, never taken back -- the parent passes the highest
+   level ever reached). aurora optionally carries the host
+   theme colour; the aurora answers in that hue while the
+   night sky stays dark. Normal mode is untouched: every
+   embed branch below is gated on EMBED. */
+var EMBED=false,EMBED_LEVEL=0,EMBED_AURORA=null;
+var EMBED_PAUSED=false;
+try{
+  var _params=new URLSearchParams(location.search);
+  EMBED=_params.get('embed')==='1';
+  if(EMBED){
+    var _lv=parseFloat(_params.get('level'));
+    EMBED_LEVEL=isFinite(_lv)?Math.max(0,Math.min(100,_lv)):0;
+    var _au=(_params.get('aurora')||'').replace(/^#/,'');
+    if(/^[0-9a-fA-F]{6}$/.test(_au))EMBED_AURORA=_au;
+  }
+}catch(e){}
+function embedNotify(type){
+  if(!EMBED)return;
+  try{window.parent.postMessage({type:type},'*');}catch(e){}
+}
+if(EMBED){
+  /* the parent pauses the window when it leaves the tab
+     or scrolls away, and resumes it on return */
+  window.addEventListener('message',function(e){
+    var d=e.data;
+    if(!d||typeof d!=='object')return;
+    if(d.type==='pause')EMBED_PAUSED=true;
+    else if(d.type==='resume')EMBED_PAUSED=false;
+  });
+}
+/* a small viewing window renders at CSS resolution -- the
+   strip is scenery, not a retina showcase, and the host
+   page's battery matters more; fullscreen (tall again)
+   earns the fuller ratio back on resize */
+function embedPixelRatio(){
+  var dpr=window.devicePixelRatio||1;
+  return Math.min(dpr,window.innerHeight<=360?1:1.6);
+}
 var errBox=document.getElementById('err');
 window.addEventListener('error',function(e){
+  if(EMBED){embedNotify('embed-error');return;}
   errBox.style.display='block';errBox.textContent='錯誤：'+e.message;});
 var REDUCED=window.matchMedia&&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -263,8 +321,8 @@ try{SCR=new URLSearchParams(location.search).get('scr')==='1';}
 catch(e){}
 var labelLayer=null,chip=null,chipName=null,chipInfo=null,
     barEl=null;
-if(SCR){
-  document.body.classList.add('scr');
+if(SCR||EMBED){
+  document.body.classList.add(SCR?'scr':'embed');
 }else{
   labelLayer=document.createElement('div');
   labelLayer.id='labels';
@@ -437,7 +495,8 @@ var container=document.getElementById('scene');
    -- pure presentation-path load, worst on tile-based
    mobile GPUs at entry. */
 var renderer=new THREE.WebGLRenderer({antialias:false});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
+renderer.setPixelRatio(EMBED?embedPixelRatio()
+  :Math.min(window.devicePixelRatio||1,2));
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.12;
@@ -818,7 +877,13 @@ function updateSky(dt){
   }
   if(REDUCED)return;
   shootTimer-=dt;
-  if(shootTimer<=0){shootTimer=5+Math.random()*9;spawnShootingStar();}
+  if(shootTimer<=0){
+    var rare=EMBED&&EMBED_LEVEL>=8;
+    shootTimer=rare?2.2+Math.random()*3.6
+      :5+Math.random()*9;
+    spawnShootingStar();
+    if(rare&&Math.random()<0.4)spawnShootingStar();
+  }
   camera.getWorldQuaternion(_skyQ).invert();
   shooters.forEach(function(sh){
     if(!sh.active)return;
@@ -1538,7 +1603,10 @@ function auroraGeometry(){
 var auroraMat=new THREE.ShaderMaterial({
   uniforms:{uTime:{value:0},uSunDir:{value:SUN_DIR},
     uIntensity:{value:1.0},uDetail:{value:1},
-    uMagPole:{value:MAG_POLE},uRadius:{value:R}},
+    uMagPole:{value:MAG_POLE},uRadius:{value:R},
+    uTintA:{value:new THREE.Vector3(0.22,0.72,0.46)},
+    uTintB:{value:new THREE.Vector3(0.47,0.32,0.70)},
+    uTintAmt:{value:0}},
   vertexShader:[
     'attribute vec3 aDir;attribute vec3 aTan;attribute vec3 aLon;',
     'attribute vec4 aData;attribute vec4 aMisc;',
@@ -1665,6 +1733,8 @@ var auroraMat=new THREE.ShaderMaterial({
   fragmentShader:[
     'uniform float uTime;uniform float uIntensity;',
     'uniform float uDetail;',
+    'uniform vec3 uTintA;uniform vec3 uTintB;',
+    'uniform float uTintAmt;',
     'varying float vU;varying float vV;varying float vSeed;',
     'varying float vHemi;varying float vWeight;varying float vSpeed;',
     'varying float vNight;varying float vMidnight;',
@@ -1760,6 +1830,11 @@ var auroraMat=new THREE.ShaderMaterial({
     '    smoothstep(0.16,0.0,v)*energy*0.42);',
     '  col=mix(col,vec3(0.42,0.62,0.52),0.22);',
     '  col=mix(col,vec3(0.30,0.66,0.58),veil*0.45);',
+    /* embed theme tint: the curtain answers in the host
+       theme's hue (uTintAmt 0 in normal mode, so the
+       approved spectrum is byte-for-byte the same) */
+    '  col=mix(col,mix(uTintA,uTintB,',
+    '    smoothstep(0.08,0.88,v)),uTintAmt);',
     /* night side only, brightest toward midnight, but a
        local burst can flare away from midnight */
     '  float nightVis=1.0-smoothstep(-0.22,0.20,vNight);',
@@ -1792,6 +1867,45 @@ if((navigator.hardwareConcurrency||8)<=2||
 var auroraMesh=new THREE.Mesh(auroraGeometry(),auroraMat);
 auroraMesh.renderOrder=5;auroraMesh.frustumCulled=false;
 earthGroup.add(auroraMesh);
+if(EMBED){
+  /* the aurora itself is an unlock: below Lv4 it is not
+     merely unvisited, it is not there -- a sunrise or a
+     night cruise must not leak it early */
+  if(EMBED_LEVEL<4)auroraMesh.visible=false;
+  if(EMBED_AURORA){
+    /* map the theme colour to an aurora voice: keep its
+       hue, force a glowing saturation and lightness so a
+       pale paper theme still sings against the dark sky,
+       and let the crown drift ~45 degrees around the
+       wheel the way the real curtain drifts to violet */
+    var _r=parseInt(EMBED_AURORA.slice(0,2),16)/255,
+        _g=parseInt(EMBED_AURORA.slice(2,4),16)/255,
+        _b=parseInt(EMBED_AURORA.slice(4,6),16)/255;
+    var _mx=Math.max(_r,_g,_b),_mn=Math.min(_r,_g,_b),
+        _d=_mx-_mn,_hue=0;
+    if(_d>1e-6){
+      if(_mx===_r)_hue=((_g-_b)/_d)%6;
+      else if(_mx===_g)_hue=(_b-_r)/_d+2;
+      else _hue=(_r-_g)/_d+4;
+      _hue*=60;if(_hue<0)_hue+=360;
+    }
+    var _sat=_mx<=1e-6?0:_d/_mx;
+    var hslRgb=function(h,sat,lig){
+      h=((h%360)+360)%360/60;
+      var c=(1-Math.abs(2*lig-1))*sat,
+          x=c*(1-Math.abs(h%2-1)),m=lig-c/2,rgb;
+      if(h<1)rgb=[c,x,0];else if(h<2)rgb=[x,c,0];
+      else if(h<3)rgb=[0,c,x];else if(h<4)rgb=[0,x,c];
+      else if(h<5)rgb=[x,0,c];else rgb=[c,0,x];
+      return new THREE.Vector3(rgb[0]+m,rgb[1]+m,rgb[2]+m);
+    };
+    var _s2=Math.max(0.48,Math.min(0.85,_sat));
+    auroraMat.uniforms.uTintA.value=hslRgb(_hue,_s2,0.52);
+    auroraMat.uniforms.uTintB.value=
+      hslRgb(_hue+45,Math.min(0.8,_s2),0.58);
+    auroraMat.uniforms.uTintAmt.value=0.62;
+  }
+}
 
 /* ================= sun =================
    Granulated near-white disc with limb darkening (from
@@ -1909,6 +2023,9 @@ function updateMoon(){
   moonObj.rotateY(-Math.PI/2); /* texture centre (near side) to Earth */
 }
 updateMoon();prevMoonPos.copy(moonPos);
+/* embed: the Moon is the Lv5 unlock -- hidden outright
+   below it, so no early landscape can leak it */
+if(EMBED&&EMBED_LEVEL<5)moonObj.visible=false;
 
 /* ================= solar system =================
    Earth stays at the origin and the sun fixed, so the
@@ -2407,6 +2524,9 @@ var comet={a:430,e:0.72,periodYears:4.41,meanAnomaly0:1.38,
   comet.tail.renderOrder=4;comet.tail.frustumCulled=false;
   scene.add(comet.tail);scene.add(comet.group);
 })();
+/* embed: the comet belongs to the Lv8 rare moments */
+if(EMBED&&EMBED_LEVEL<8){
+  comet.group.visible=false;comet.tail.visible=false;}
 var _cq=new THREE.Quaternion(),_cv=new THREE.Vector3();
 function updateComet(){
   /* perihelion direction is inertially fixed; in the
@@ -2506,7 +2626,7 @@ updateSolar();
 var selectedBody=null;
 var LABEL_ORDER=['sun','mercury','venus','earth','mars','jupiter',
   'saturn','uranus','neptune'];
-if(!SCR)LABEL_ORDER.forEach(function(id){
+if(!SCR&&!EMBED)LABEL_ORDER.forEach(function(id){
   var b=bodies[id];
   var el2=document.createElement('button');el2.type='button';
   el2.className='plabel';el2.style.color=b.color;
@@ -2602,7 +2722,7 @@ function driftClock(){
 }
 
 function refreshDynamicChip(){
-  if(clockMode||SCR)return;
+  if(clockMode||SCR||EMBED)return;
   /* no planet name while the camera is travelling: the
      chip appears when the shot has arrived on its body.
      The themed roam names itself via the passing label,
@@ -3630,6 +3750,7 @@ function sunPose(){
 /* shift a pose's whole frame up so the subject sits in
    the lower half of the screen, clear of the clock */
 function frameBelowClock(p,amt){
+  if(EMBED)return p; /* no clock above the scene */
   var off=p.pos.clone().sub(p.target);
   var dist=off.length();
   var dir=off.clone().normalize();
@@ -3903,8 +4024,9 @@ function updatePassLabel(dt){
     }
     if(desired){
       desired.x=clamp(desired.x,76,w-76);
+      var strip=EMBED&&h<=360;
       desired.y=clamp(desired.y+desired.apparentR+30,
-        h*0.70,h*0.86);
+        h*(strip?0.58:0.70),h*(strip?0.74:0.86));
     }
   }
   var targetOpacity=0;
@@ -3983,7 +4105,7 @@ function enterClockMode(instant){
 function exitClockMode(stay){
   /* a screensaver never leaves clock mode from inside;
      the wrapper owns waking and exiting */
-  if(SCR||!clockMode)return;
+  if(SCR||EMBED||!clockMode)return;
   var last=clockTour?clockTour.lastPose:null;
   clockMode=false;clockTour=null;
   document.body.classList.remove('clock-mode');
@@ -4005,7 +4127,7 @@ function toggleClockMode(){
   else enterClockMode();
 }
 function goView(name,instant){
-  if(SCR)return;
+  if(SCR||EMBED)return;
   if(clockMode)exitClockMode(false);
   var fn=VIEWS[name];if(!fn)return;
   setActive(name);currentView=name;
@@ -4032,7 +4154,7 @@ function goView(name,instant){
   startFly(fn,(name==='sunrise'||name==='aurora')?5.8:undefined);
 }
 function goPlanet(id){
-  if(SCR)return;
+  if(SCR||EMBED)return;
   var b=bodies[id];if(!b)return;
   if(clockMode)exitClockMode(false);
   wakeUI();lastInteract=performance.now();
@@ -4059,7 +4181,7 @@ barBtns.forEach(function(b){
    the slightest activity brings it gliding back */
 var idleTimer=null,lastWake=0;
 function wakeUI(){
-  if(SCR)return; /* no chrome to wake or put to sleep */
+  if(SCR||EMBED)return; /* no chrome to wake or put to sleep */
   var now=performance.now();
   if(document.body.classList.contains('idle'))
     document.body.classList.remove('idle');
@@ -4070,7 +4192,7 @@ function wakeUI(){
     document.body.classList.add('idle');
   },10000);
 }
-if(!SCR){
+if(!SCR&&!EMBED){
   ['pointerdown','pointermove','wheel','keydown','touchstart']
     .forEach(function(ev){
       window.addEventListener(ev,wakeUI,{passive:true});
@@ -4096,7 +4218,7 @@ window.addEventListener('pointerdown',function(e){
 },{passive:true});
 setInterval(function(){
   if(SCR)return;
-  var resting=!!tour||clockMode;
+  var resting=EMBED||!!tour||clockMode;
   var shouldHide=resting&&
     performance.now()-lastMouseAt>2000;
   if(shouldHide!==cursorHidden){
@@ -4104,6 +4226,18 @@ setInterval(function(){
     document.body.classList.toggle('cursor-hide',shouldHide);
   }
 },200);
+if(EMBED){
+  /* touch has no cursor to hide, but a tap still counts
+     as waking: the pointer (mouse or pen) returns at once
+     and rests again after two still seconds */
+  ['pointerdown','touchstart'].forEach(function(ev){
+    window.addEventListener(ev,function(){
+      lastMouseAt=performance.now();
+      if(cursorHidden){cursorHidden=false;
+        document.body.classList.remove('cursor-hide');}
+    },{passive:true});
+  });
+}
 
 var _off=new THREE.Vector3(),_right=new THREE.Vector3(),
     _axis=new THREE.Vector3(),_rot=new THREE.Quaternion();
@@ -4318,16 +4452,26 @@ function tourEntryFor(key){
     case 'aurora':return tourAuroraEntry();
     case 'earth':return tourEarthEntry();
     case 'limb':return tourLimbEntry();
-    case 'night':return tourNightEntry();
+    case 'night':return EMBED?embedNightEntry()
+      :tourNightEntry();
     case 'moon':return tourMoonEntry();
     case 'wide':return tourWideEntry();
     case 'solar':return tourSolarEntry();
     default:return tourPlanetEntry(pickGuest());
   }
 }
+/* embed unlocks, by level: night cities from the start,
+   the sunrise at Lv2, the terminator at Lv3, a weak
+   aurora at Lv4, the Moon at Lv5, the full aurora and
+   planet visits at Lv6, the wide and solar themes at
+   Lv7. A locked landscape is simply never picked -- and
+   so never labelled either. */
+var EMBED_UNLOCK={night:0,sunrise:2,limb:3,earth:3,
+  aurora:4,auroraDawn:4,moon:5,planet:6,wide:7,solar:7};
 function pickTourEntry(prevKey){
   var far=prevKey==='planet'||prevKey==='solar';
   var pool=TOUR_POOL.filter(function(e){
+    if(EMBED&&EMBED_UNLOCK[e[0]]>EMBED_LEVEL)return false;
     if(e[0]===prevKey)return false;
     /* the two sunrise themes never follow each other */
     if(prevKey==='sunrise'&&e[0]==='auroraDawn')return false;
@@ -4336,6 +4480,9 @@ function pickTourEntry(prevKey){
     if(far&&(e[0]==='planet'||e[0]==='solar'))return false;
     return true;
   });
+  /* the lowest levels hold a single landscape (the night
+     cruise): it simply begins again on a fresh seed */
+  if(!pool.length)pool=[['night',1]];
   var total=0,i;
   for(i=0;i<pool.length;i++)total+=pool[i][1];
   var r=Math.random()*total,key=pool[0][0];
@@ -4360,6 +4507,56 @@ function startTour(prevKey){
   currentView=entry.view;
   viewPristine=false;idleShot=null;followObj=null;fly=null;
   setActive(entry.active);
+}
+/* embed opening: already framed on the home landscape --
+   the night cruise below Lv2, the pre-dawn sunrise from
+   Lv2 -- with no glide in from nowhere and no clock to
+   frame under, so the subject holds the centre */
+/* the embed night landscape: the full night disc held
+   centre-frame, city lights below, the sun kept behind
+   the Earth so no early sunrise leaks into a level that
+   has not earned it; a slow arc across midnight */
+function embedNightEntry(){
+  return clockEntry('night','地球','earth','earth',44,6.0,
+    function(t){
+      var e=shotEase(clamp(t,0,1),0.14);
+      var az=Math.PI+lerp(-0.17,0.17,e);
+      var elev=lerp(0.13,0.05,e);
+      var cam=earthOrbitPoint(lerp(3.75,3.3,e),az,elev);
+      var b=earthSunBasis();
+      var tgt=screenAim(cam,new THREE.Vector3(0,0,0),
+        b.up,38,-0.08,0.01);
+      return microPose(pose(cam,tgt,b.up,null,R,38),
+        t*44,0.3,0.006,0.25);
+    });
+}
+function embedStart(){
+  var entry=EMBED_LEVEL>=2?tourSunriseEntry()
+    :embedNightEntry();
+  var seed=Math.random();
+  /* open with the twilight already gathering, first
+     light imminent -- a viewing window that opens on
+     ten seconds of near-black reads as broken, however
+     honest the pre-dawn is */
+  var startT=entry.key==='sunrise'?entry.dur*0.16:0;
+  tour={entry:entry,t:startT,transT:entry.trans,
+    transDur:entry.trans,motion:captureMotion(),
+    seed:seed,lastPose:null,chord:0};
+  currentView=entry.view;viewPristine=false;
+  idleShot=null;followObj=null;fly=null;
+  var p=entry.evaluate(clamp(startT/entry.dur,0,1),seed);
+  camera.position.copy(p.pos);target.copy(p.target);
+  camUp.copy(p.up);desiredFov=p.fov;
+  if(p.fov)camera.fov=p.fov;
+  tour.lastPose=p;resetCameraVelocity();
+}
+/* the window is quieter than the fullscreen scene: a
+   strip of scenery beside the reading, never competing
+   with it; fullscreen it returns to full cinematic pace */
+function embedPace(){
+  var pace=window.innerHeight<=360?0.7:1;
+  if(REDUCED)pace*=0.35;
+  return pace;
 }
 function updateTour(dt){
   if(!tour||pointers.size>0)return;
@@ -4423,13 +4620,13 @@ var pointers=new Map(),pinchDist=0,lastTap=0,dragMoved=0;
 var inertia={x:0,y:0,t:0,active:false};
 var tapStart=0,tapSwallow=false;
 var el=renderer.domElement;
-el.style.touchAction='none';
+el.style.touchAction=EMBED?'pan-y':'none';
 function farMode(){
   return currentView==='solar'||currentView==='planet'||
     camera.position.distanceTo(target)>80;
 }
 el.addEventListener('pointerdown',function(e){
-  if(SCR)return; /* screensaver: input belongs to the wrapper */
+  if(SCR||EMBED)return; /* no hand on the camera, ever */
   /* first touch after idle only wakes the menu */
   tapSwallow=document.body.classList.contains('idle');
   wakeUI();
@@ -4449,7 +4646,7 @@ el.addEventListener('pointerdown',function(e){
   lastTap=now;
 });
 el.addEventListener('pointermove',function(e){
-  if(SCR||!pointers.has(e.pointerId))return;
+  if(SCR||EMBED||!pointers.has(e.pointerId))return;
   var prev=pointers.get(e.pointerId);
   var dx=e.clientX-prev.x,dy=e.clientY-prev.y;
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,
@@ -4476,7 +4673,7 @@ el.addEventListener('pointermove',function(e){
 });
 var raycaster=new THREE.Raycaster();
 function endPointer(e){
-  if(SCR)return;
+  if(SCR||EMBED)return;
   var wasSingle=pointers.size===1;
   pointers.delete(e.pointerId);
   if(pointers.size<2)pinchDist=0;
@@ -4507,6 +4704,7 @@ function endPointer(e){
 el.addEventListener('pointerup',endPointer);
 el.addEventListener('pointercancel',endPointer);
 el.addEventListener('wheel',function(e){
+  if(EMBED)return; /* the wheel scrolls the host page */
   e.preventDefault();if(SCR)return;
   fly=null;inertia.active=false;lastInteract=performance.now();
   viewPristine=false;idleShot=null;driftT=0;cancelTour(true);
@@ -4514,7 +4712,7 @@ el.addEventListener('wheel',function(e){
   zoomCamera(Math.exp(e.deltaY*0.0011));
 },{passive:false});
 window.addEventListener('keydown',function(e){
-  if(SCR)return;
+  if(SCR||EMBED)return;
   inertia.active=false;
   lastInteract=performance.now();
   if(e.key.indexOf('Arrow')===0||e.key==='+'||e.key==='='
@@ -4949,16 +5147,18 @@ function finishEntry(){
       if(veil.parentNode)veil.parentNode.removeChild(veil);
     },1150);
   }
-  if(SCR){
+  if(SCR||EMBED){
     container.style.transition='opacity 1.4s ease';
     container.style.opacity='1';
   }
+  embedNotify('embed-ready');
   lastInteract=performance.now();wakeUI();
   lastMouseAt=performance.now();
 }
 
 function resize(){
   var w=window.innerWidth,h=window.innerHeight;
+  if(EMBED)renderer.setPixelRatio(embedPixelRatio());
   renderer.setSize(w,h);
   camera.aspect=w/h;camera.updateProjectionMatrix();
   /* during entry measurement the render targets keep
@@ -4997,6 +5197,7 @@ resize();
    sinks back, and rises again. Any touch takes the
    camera over at once. */
 if(SCR)enterClockMode(true);
+else if(EMBED)embedStart();
 else if(REDUCED)goView('sunrise',true);
 else{
   var p0=VIEWS.sunrise();
@@ -5061,7 +5262,7 @@ function updateLabels(){
     ||(tour&&tour.transT<tour.transDur)
     ||(clockTour&&clockTour.transT<clockTour.transDur)
     ||(viewPristine&&idleShot&&!idleShot.settled);
-  var show=!SCR&&!clockMode&&!inTransition
+  var show=!SCR&&!EMBED&&!clockMode&&!inTransition
     &&(currentView==='solar'||camTargetDist>90)
     &&!document.body.classList.contains('idle');
   if(labelLayer){
@@ -5113,6 +5314,7 @@ var clock=new THREE.Clock();
 var elapsed=0;
 function animate(){
   requestAnimationFrame(animate);
+  if(EMBED_PAUSED){clock.getDelta();return;}
   var dtRaw=clock.getDelta();
   var dt=Math.min(dtRaw,0.05);
   elapsed+=dt;
@@ -5122,7 +5324,7 @@ function animate(){
   updateEarthOrientation();
   updateMoon();
   updateSolar();
-  if(nowMs-lastClockMs>200){
+  if(!EMBED&&nowMs-lastClockMs>200){
     lastClockMs=nowMs;updateClock();refreshDynamicChip();
   }
   if(followObj&&!fly){
@@ -5203,6 +5405,8 @@ function animate(){
     }
   }else if(clockMode){
     updateClockTour(dt);
+  }else if(EMBED){
+    if(tour)updateTour(dt*embedPace());
   }else if(inertia.active&&pointers.size===0){
     rotateCamera(inertia.x*dt,inertia.y*dt);
     var decay=Math.exp(-dt*2.3);
@@ -5296,7 +5500,13 @@ function animate(){
   auroraMat.uniforms.uTime.value=elapsed;
   /* slow breathing over the curtain base level:
      incommensurate frequencies, so it never repeats */
-  auroraMat.uniforms.uIntensity.value=0.82*
+  /* embed aurora strength by unlock: absent below Lv4,
+     a whisper at Lv4, gathering at Lv5, full from Lv6,
+     and the Lv8 rare-moment surges burn brighter */
+  var auroraScale=!EMBED?1
+    :EMBED_LEVEL<4?0:EMBED_LEVEL<5?0.35
+    :EMBED_LEVEL<6?0.55:EMBED_LEVEL<8?1:1.3;
+  auroraMat.uniforms.uIntensity.value=0.82*auroraScale*
     (0.90+0.11*Math.sin(elapsed*0.173)
       +0.08*Math.sin(elapsed*0.067+2.1)
       +0.05*Math.sin(elapsed*0.031+5.3));
@@ -5320,6 +5530,14 @@ function animate(){
      the whole-system view -- and the real lens eases
      toward it like a slow zoom, never a step */
   var targetFov=desiredFov!==null?desiredFov:houseFov();
+  if(EMBED){
+    /* a wide strip would otherwise stretch the horizontal
+       field past 100 degrees and drag the sun and stray
+       planets into landscapes that never invited them */
+    var _asp=window.innerWidth/Math.max(window.innerHeight,1);
+    if(_asp>1.9)targetFov=Math.min(targetFov,Math.max(24,
+      2*Math.atan(Math.tan(38*DEG)/_asp)/DEG));
+  }
   camera.fov+=(targetFov-camera.fov)
     *(1-Math.exp(-3.4*dt));
   camera.near=clamp(distT*0.006,0.02,18);
@@ -5397,7 +5615,7 @@ function animate(){
    numerals stand over black for the warm-up moment and
    the scene fades in behind them, chrome never
    created, nothing flashing. ---- */
-if(SCR)container.style.opacity='0';
+if(SCR||EMBED)container.style.opacity='0';
 var revealDone=false;
 function revealScene(){
   if(revealDone)return;revealDone=true;
