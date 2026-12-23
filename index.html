@@ -927,10 +927,40 @@ setTimeout(function(){queueGpuWork(function skyDome(){
   var c=document.createElement('canvas');c.width=256;c.height=32;
   var g=c.getContext('2d');
   var gr=g.createLinearGradient(0,0,256,0);
-  gr.addColorStop(0,'rgba(140,190,255,0)');
-  gr.addColorStop(0.55,'rgba(160,205,255,.28)');
-  gr.addColorStop(0.90,'rgba(255,255,255,.95)');
-  gr.addColorStop(1,'rgba(255,255,255,1)');
+  if(EMBED&&EMBED_AURORA){
+    /* the meteor answers the host theme too, in the same
+       voice as the aurora: the tail carries the theme hue
+       at a glowing saturation, and the head stays near-
+       white with only a breath of that hue, the way a real
+       meteor head burns white whatever colour its trail
+       leaves behind */
+    var _r=parseInt(EMBED_AURORA.slice(0,2),16)/255,
+        _g=parseInt(EMBED_AURORA.slice(2,4),16)/255,
+        _b=parseInt(EMBED_AURORA.slice(4,6),16)/255;
+    var _mx=Math.max(_r,_g,_b),_mn=Math.min(_r,_g,_b),
+        _d=_mx-_mn,_hue=0;
+    if(_d>1e-6){
+      if(_mx===_r)_hue=((_g-_b)/_d)%6;
+      else if(_mx===_g)_hue=(_b-_r)/_d+2;
+      else _hue=(_r-_g)/_d+4;
+      _hue*=60;if(_hue<0)_hue+=360;
+    }
+    var _sat=_mx<=1e-6?0:_d/_mx;
+    var _s2=Math.max(0.48,Math.min(0.85,_sat));
+    var hslA=function(h,sat,lig,a){
+      return 'hsla('+(((h%360)+360)%360).toFixed(1)+','+
+        Math.round(sat*100)+'%,'+Math.round(lig*100)+'%,'+a+')';
+    };
+    gr.addColorStop(0,hslA(_hue,_s2,0.55,0));
+    gr.addColorStop(0.55,hslA(_hue,_s2,0.62,0.30));
+    gr.addColorStop(0.90,hslA(_hue,_s2*0.45,0.92,0.95));
+    gr.addColorStop(1,hslA(_hue,_s2*0.22,0.98,1));
+  }else{
+    gr.addColorStop(0,'rgba(140,190,255,0)');
+    gr.addColorStop(0.55,'rgba(160,205,255,.28)');
+    gr.addColorStop(0.90,'rgba(255,255,255,.95)');
+    gr.addColorStop(1,'rgba(255,255,255,1)');
+  }
   g.fillStyle=gr;g.fillRect(0,0,256,32);
   g.globalCompositeOperation='destination-in';
   var gv=g.createLinearGradient(0,0,0,32);
