@@ -442,6 +442,20 @@ renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.12;
 container.appendChild(renderer.domElement);
+/* a lost context (mobile memory pressure) must be
+   restorable: without preventDefault the canvas stays
+   dead black for the rest of the session */
+renderer.domElement.addEventListener('webglcontextlost',
+  function(e){e.preventDefault();});
+renderer.domElement.addEventListener('webglcontextrestored',
+  function(){
+    scene.traverse(function(obj){
+      var mats=Array.isArray(obj.material)?obj.material:
+        (obj.material?[obj.material]:[]);
+      mats.forEach(function(m){m.needsUpdate=true;});
+    });
+    if(typeof resizeBloom==='function')resizeBloom();
+  });
 
 /* Surface textures embedded as data URIs (Solar System
    Scope, CC BY 4.0; see head comment). Inlining them
@@ -497,18 +511,29 @@ function queueGpuWork(fn){
   gpuWorkChain=gpuWorkChain.then(fn).then(yieldFrame,yieldFrame);
   return gpuWorkChain;
 }
-function loadTex(url,placeholder,onError){
+function loadTex(url,placeholder,onError,critical){
   var c=document.createElement('canvas');c.width=c.height=2;
   var g=c.getContext('2d');g.fillStyle=placeholder||'#223';g.fillRect(0,0,2,2);
   var tex=new THREE.CanvasTexture(c);
   tex.colorSpace=THREE.SRGBColorSpace;
   tex.wrapS=THREE.RepeatWrapping;tex.anisotropy=MAX_ANISO;
   var settle;
-  texPending.push(new Promise(function(res){settle=res;}));
+  /* only the opening frame's own textures hold the veil:
+     earth day/night/clouds (and the sky bake). The sun,
+     moon and planet maps are not in the first frame;
+     waiting on all thirteen 2K decodes stranded the
+     entry behind the veil -- only its little sun
+     showing -- long after the earth was ready. Their
+     placeholder tints hold each body and the real map
+     swaps in once the opening is up */
+  if(critical!==false)
+    texPending.push(new Promise(function(res){settle=res;}));
+  else settle=function(){};
   var img=new Image();
   var applied=false;
   function applyTexture(){
     if(applied)return;applied=true;
+    try{
     /* A texture first uploaded at placeholder size gets
        immutable GPU storage in WebGL2, so swapping its
        image for the real 2K map silently never appears.
@@ -565,12 +590,19 @@ function loadTex(url,placeholder,onError){
        never stalls a visible frame */
     try{renderer.initTexture(real);}catch(e){}
     real.image=img; /* canvas was only the upload source */
+    }catch(e){/* placeholder tint stays; never hang the veil */}
     settle();
   }
   img.onload=function(){
     var ready=img.decode?img.decode().catch(function(){})
       :Promise.resolve();
-    ready.then(function(){queueGpuWork(applyTexture);});
+    ready.then(function(){
+      if(critical!==false){queueGpuWork(applyTexture);return;}
+      /* background maps never jump the entry queue */
+      Promise.race([Promise.all(texPending.slice()),
+        new Promise(function(r){setTimeout(r,12000);})])
+        .then(function(){queueGpuWork(applyTexture);});
+    });
   };
   img.onerror=function(){if(onError)onError();settle();};
   img.src=url;
@@ -623,6 +655,7 @@ function skyGauss(){return (Math.random()+Math.random()+Math.random()-1.5)/1.5;}
 
 texPending.push(new Promise(function(skyDone){
 setTimeout(function(){queueGpuWork(function skyDome(){
+  try{
   var bakeScene=new THREE.Scene();
   var bakeMat=new THREE.ShaderMaterial({
     vertexShader:'varying vec3 vDir;void main(){vDir=normalize(position);'+
@@ -679,6 +712,7 @@ setTimeout(function(){queueGpuWork(function skyDome(){
   /* baked behind the veil: present at full strength in the
      first revealed frame, never fading in over it */
   skyFade=1;skyDomeMat.uniforms.uOpacity.value=1;
+  }catch(e){/* sky stays dark; never hang the veil */}
   skyDone();
 });},30);
 }));
@@ -934,9 +968,13 @@ function buildClouds(){
    relative to the surface) and casts a soft multiply shadow
    shell onto the day side. ---- */
 var cloudTex=loadTex(TEX_DATA['earth-clouds.jpg'],'#000000');
+/* defined here, before the cloud deck: the deck samples
+   the night map for city underglow on its underside */
+var earthNightTex=loadTex(TEX_DATA['earth-night.jpg'],'#05070f');
 function realCloudMaterial(shadow){
   return new THREE.ShaderMaterial({
-    uniforms:{uMap:{value:cloudTex},uSunDir:{value:new THREE.Vector3(1,0,0)},
+    uniforms:{uMap:{value:cloudTex},uNight:{value:earthNightTex},
+      uSunDir:{value:new THREE.Vector3(1,0,0)},
       uOffset:{value:0},uShadow:{value:shadow?1:0},uR:{value:R}},
     vertexShader:[
       'varying vec2 vUv;varying vec3 vNormalW;varying vec3 vWorldPos;',
@@ -946,7 +984,8 @@ function realCloudMaterial(shadow){
       '  vec4 w=modelMatrix*vec4(position,1.0);vWorldPos=w.xyz;',
       '  gl_Position=projectionMatrix*viewMatrix*w;}'].join('\n'),
     fragmentShader:[
-      'uniform sampler2D uMap;uniform vec3 uSunDir;',
+      'uniform sampler2D uMap;uniform sampler2D uNight;',
+      'uniform vec3 uSunDir;',
       'uniform float uOffset;uniform float uShadow;uniform float uR;',
       'varying vec2 vUv;varying vec3 vNormalW;varying vec3 vWorldPos;',
       'varying vec3 vDir;',
@@ -976,7 +1015,7 @@ function realCloudMaterial(shadow){
          far away a blurred mip plus faint structure keep
          the deck vapour-soft instead of hard-edged */
       '  float dR=length(cameraPosition)/uR;',
-      '  float closeUp=smoothstep(3.6,2.4,dR);',
+      '  float closeUp=1.0-smoothstep(2.4,3.6,dR);',
       '  float farSoft=smoothstep(4.2,9.0,dR);',
       '  float detail=mix(0.30,1.25,closeUp);',
       '  float cloudBias=mix(0.0,-0.44,closeUp)+0.50*farSoft;',
@@ -1030,6 +1069,23 @@ function realCloudMaterial(shadow){
       /* silver lining on thin edges facing the sun */
       '  float fwd=pow(clamp(dot(V,-L)*0.5+0.5,0.0,1.0),5.0);',
       '  col+=fwd*transmit*0.28*vec3(0.55,0.42,0.30);',
+      /* city underglow: after dark the deck's underside
+         catches the warm light of the cities below it,
+         the orange-lit cloud bellies in ISS night photos.
+         Sampled at the ground uv (no drift offset) with a
+         blurred mip, since the glow is diffuse by nature;
+         the same warm-excess extraction as the surface,
+         so the ocean stays dark under cloud too */
+      '  float nf=pow(1.0-smoothstep(-0.24,0.045,ndl),1.12);',
+      '  if(nf>0.003){',
+      '    vec3 ns=pow(texture2D(uNight,vUv,2.3).rgb,vec3(0.4545));',
+      '    float nw=max(ns.r-max(ns.g*0.72,ns.b*0.95)-0.018,0.0)*1.70;',
+      '    float nl=max(dot(ns,vec3(0.42,0.38,0.20))-0.055,0.0);',
+      '    float ng=smoothstep(0.72,1.28,ns.r/(ns.b+0.02));',
+      '    float cityUp=max(nw,nl*0.85*ng);',
+      '    col+=vec3(1.0,0.52,0.20)*pow(cityUp,0.65)*0.55*nf',
+      '      *(0.30+0.70*core);',
+      '  }',
       /* aerial perspective: far away the deck loses a
          little contrast into the blue, like a real
          full-disc photograph */
@@ -1039,10 +1095,11 @@ function realCloudMaterial(shadow){
          silhouette instead of ending in a cut shell edge */
       '  float ndv=max(dot(N,V),0.0);',
       '  float limbFade=smoothstep(0.0,0.22,ndv);',
-      /* thinner after dark: city light diffuses up through
-         the deck instead of being painted over by it */
+      /* thinner after dark than by day, but still a real
+         occluder: thick deck hides the ground lights and
+         shows their underglow instead (above) */
       '  float a=alpha*0.96*limbFade',
-      '    *clamp(0.34+diffuse+term*0.55,0.34,1.0);',
+      '    *clamp(0.52+diffuse+term*0.55,0.52,1.0);',
       '  gl_FragColor=vec4(col,a);',
       '}'].join('\n'),
     transparent:true,depthWrite:false,
@@ -1070,6 +1127,9 @@ function updateClouds(elapsed){
     m.material.uniforms.uSunDir.value.copy(SUN_DIR);
     m.material.uniforms.uOffset.value=off;
   });
+  /* the surface samples the same deck to hide city
+     lights under cloud, so it needs the same drift */
+  if(earthMat)earthMat.uniforms.uCloudOff.value=off;
 }
 
 /* ---- earth surface: real 2K day map + night city lights.
@@ -1081,9 +1141,9 @@ function updateClouds(elapsed){
 var earthDayTex=loadTex(TEX_DATA['earth-day.jpg'],'#1a3a5f',
   function(){errBox.style.display='block';
     errBox.textContent='地球紋理載入失敗';});
-var earthNightTex=loadTex(TEX_DATA['earth-night.jpg'],'#05070f');
 var earthMat=new THREE.ShaderMaterial({
   uniforms:{uMap:{value:earthDayTex},uNight:{value:earthNightTex},
+    uCloud:{value:cloudTex},uCloudOff:{value:0},
     uSunDir:{value:SUN_DIR},uTime:{value:0},uClock:{value:0},
     uMotion:{value:REDUCED?0:1},uR:{value:R}},
   vertexShader:[
@@ -1094,6 +1154,7 @@ var earthMat=new THREE.ShaderMaterial({
     '  gl_Position=projectionMatrix*viewMatrix*w;}'].join('\n'),
   fragmentShader:[
     'uniform sampler2D uMap;uniform sampler2D uNight;',
+    'uniform sampler2D uCloud;uniform float uCloudOff;',
     'uniform vec3 uSunDir;uniform float uTime;',
     'uniform float uClock;uniform float uMotion;uniform float uR;',
     'varying vec2 vUv;varying vec3 vDir;varying vec3 vNormalW;varying vec3 vWorldPos;',
@@ -1124,7 +1185,7 @@ var earthMat=new THREE.ShaderMaterial({
        the disc into space and stop coastline shimmer.
        One continuous curve, no steps. */
     '  float dR=length(cameraPosition)/uR;',
-    '  float closeUp=smoothstep(3.6,2.4,dR);',
+    '  float closeUp=1.0-smoothstep(2.4,3.6,dR);',
     '  float farSoft=smoothstep(4.2,9.0,dR);',
     /* pixel footprint in direction space: each procedural
        octave fades as its wavelength nears one pixel, so
@@ -1144,7 +1205,7 @@ var earthMat=new THREE.ShaderMaterial({
        minification distances it reads one mip too sharp
        and coastlines shimmer, so ease it off there */
     '  float mipBias=-closeUp*mix(0.25,1.0,',
-    '    smoothstep(0.0035,0.0010,footprint))',
+    '    1.0-smoothstep(0.0010,0.0035,footprint))',
     '    +0.55*farSoft;',
     '  vec3 tex=texture2D(uMap,vUv,mipBias).rgb;',
     '  vec3 N=normalize(vNormalW);',
@@ -1197,29 +1258,67 @@ var earthMat=new THREE.ShaderMaterial({
     '  vec3 fillAlbedo=mix(vec3(fillLum),albedo*1.4,0.35);',
     '  col+=fillAlbedo*vec3(0.36,0.50,0.80)*0.30*nightSide*fillShape;',
     '  col+=vec3(0.004,0.007,0.015)*nightSide*fillShape;',
-    /* real night lights, kindling through the twilight band:
-       first a whisper just after sunset, full strength once
-       the sun is well below the local horizon */
-    '  float night=pow(1.0-smoothstep(-0.24,0.045,ndl),1.12);',
-    '  if(night>0.003){',
-    /* mip bias counters dilution: on a phone the whole
-       night hemisphere is a few hundred pixels, so
-       one-pixel towns average into the black unless the
-       core reads a sharper mip than the screen asks for */
-    /* a sharpened mip for the core, a blurred mip for
-       the halo: two samples instead of a tap kernel */
+    /* real night lights, kindling through the twilight
+       band in stages, as in ISS night photography:
+       metropolitan cores switch on at dusk, the suburb
+       web and rural points only in full dark */
+    '  float night=pow(1.0-smoothstep(-0.26,0.02,ndl),1.35);',
+    '  float dusk=pow(1.0-smoothstep(-0.08,0.12,ndl),1.3);',
+    '  if(night>0.003||dusk>0.003){',
+    /* three mip tiers instead of a tap kernel: a
+       sharpened core for the bright metropolitan knots
+       (mip bias counters dilution -- on a phone the
+       whole night hemisphere is a few hundred pixels,
+       so one-pixel towns average into the black unless
+       the core reads a sharper mip than the screen asks
+       for), a mid mip for the suburb web, a blurred
+       halo for the faint glow dome over a city */
     '    float core=citySignal(vUv,-0.85+0.40*farSoft);',
-    '    float halo=citySignal(vUv,2.1);',
-    /* barely-there twinkle, stronger in the bright cores,
-       never a strobe; frozen under reduced motion */
+    '    float suburb=citySignal(vUv,0.9);',
+    '    float halo=citySignal(vUv,2.6);',
+    /* barely-there twinkle, stronger in the bright
+       cores, never a strobe, frozen under reduced
+       motion; it fades as the pixel footprint grows,
+       so a distant disc does not shimmer */
     '    float twPhase=hash3(floor(vDir*260.0));',
-    '    float twinkle=1.0+uMotion*(0.045+0.10*smoothstep(0.08,0.42,core))',
+    '    float twinkle=1.0+uMotion*(0.035+0.085*smoothstep(0.08,0.42,core))',
+    '      *(0.30+0.70*microFade)',
     '      *sin(uClock*(1.6+twPhase*2.4)+twPhase*43.7);',
-    '    float city=pow(core,0.62)*1.62*twinkle;',
-    '    float cityGlow=pow(halo,0.55)*0.34;',
-    '    vec3 cityCol=mix(vec3(1.0,0.52,0.18),',
-    '      vec3(1.0,0.80,0.50),smoothstep(0.10,0.55,core));',
-    '    col+=(cityCol*city+vec3(1.0,0.58,0.24)*cityGlow)*night;',
+    /* brightness tiers with real separation: rural
+       points stay sparse and dim, suburbs form a faint
+       web, metropolitan cores punch past 1.0 and feed
+       the bloom a little. The halo curve is steep, so
+       the glow dome never washes the countryside into
+       one bright sheet */
+    '    float metro=smoothstep(0.22,0.65,core);',
+    '    float city=(pow(core,0.68)*1.30+pow(suburb,0.75)*0.30',
+    '      +metro*metro*0.75)*twinkle;',
+    '    float cityGlow=pow(halo,0.85)*0.30;',
+    /* colour temperature varies with place and size:
+       small towns burn sodium orange, big LED-lit cores
+       run warm white, regional patches sit between --
+       never one uniform gold across a continent */
+    '    float led=clamp(0.10+0.60*smoothstep(0.12,0.55,core)',
+    '      +0.45*(noise3(vDir*22.0+11.3)-0.5),0.0,1.0);',
+    '    vec3 cityCol=mix(vec3(1.0,0.50,0.16),',
+    '      vec3(1.0,0.86,0.66),led);',
+    /* the ocean carries no lights: gate by the day
+       map's land mask so coastlines stay crisp and
+       texture bleed dies at the shore */
+    '    float landGate=1.0-0.90*smoothstep(0.30,0.85,ocean);',
+    /* cloud overhead hides the ground lights; the deck
+       shell above shows their diffuse underglow in
+       return. Same drift offset as the deck itself */
+    '    float cloudDens=texture2D(uCloud,',
+    '      vUv+vec2(uCloudOff,0.0),1.2).r;',
+    '    float cloudGate=1.0-0.78*smoothstep(0.15,0.90,cloudDens);',
+    /* foreshortened at the limb, lights compress and
+       dim a little instead of sparkling on the edge */
+    '    float limbDim=0.45+0.55*pow(ndv,0.45);',
+    '    float kindle=mix(night,max(night,dusk),metro*metro);',
+    '    col+=(cityCol*city*kindle',
+    '      +vec3(1.0,0.55,0.20)*cityGlow*night)',
+    '      *landGate*cloudGate*limbDim;',
     '  }',
     '  float fres=pow(1.0-max(dot(N,V),0.0),3.2);',
     /* terminator colour: gold band, ember core just past it */
@@ -1699,7 +1798,7 @@ earthGroup.add(auroraMesh);
    space the sun is white, not an orange ball), soft
    corona sprites depth-tested against Earth so the glow
    is genuinely occluded as it slips behind the limb. */
-var sunTex=loadTex(TEX_DATA['sun.jpg'],'#f7c873');
+var sunTex=loadTex(TEX_DATA['sun.jpg'],'#f7c873',null,false);
 var sunMat=new THREE.ShaderMaterial({
   uniforms:{uTime:{value:0},uMap:{value:sunTex}},
   vertexShader:'varying vec3 vDir;varying vec3 vN;varying vec3 vW;varying vec2 vUv;'+
@@ -1782,7 +1881,7 @@ corona2.material.color.setRGB(1.20,1.02,0.80);
    free from the directional sunlight; earthshine
    (hemisphere light) lifts the dark side. */
 var moonObj=(function(){
-  var tex=loadTex(TEX_DATA['moon.jpg'],'#a8adb5');
+  var tex=loadTex(TEX_DATA['moon.jpg'],'#a8adb5',null,false);
   var mesh=new THREE.Mesh(new THREE.SphereGeometry(MOON_R,72,50),
     new THREE.MeshStandardMaterial({map:tex,bumpMap:tex,bumpScale:0.6,
       roughness:1,metalness:0}));
@@ -2166,7 +2265,7 @@ PLANETS.forEach(function(p){
   p.mat=new THREE.ShaderMaterial({
     uniforms:{uMap:{value:loadTex(TEX_DATA[p.tex],p.color,
         function(){p.mat.uniforms.uMap.value=
-          bakePlanetTexture(p.type);})},
+          bakePlanetTexture(p.type);},false)},
       uSunDir:{value:new THREE.Vector3(1,0,0)},
       uCenter:{value:p.pos},uRadius:{value:p.r},
       uRimColor:{value:new THREE.Vector3(p.rim[0],p.rim[1],p.rim[2])},
@@ -2187,7 +2286,7 @@ PLANETS.forEach(function(p){
           p.ring.tint[2])},
         uOpacity:{value:p.ring.opacity},uRingN:{value:p.axis},
         uRingTex:{value:p.ring.style===0?
-          loadTex(TEX_DATA['saturn-ring.png'],'#cbb894'):
+          loadTex(TEX_DATA['saturn-ring.png'],'#cbb894',null,false):
           coronaTex}},
       vertexShader:'varying vec3 vWorldPos;varying float vR;'+
         'void main(){vR=length(position.xy);'+
@@ -4692,6 +4791,22 @@ function resizeBloom(){
     renderer.clear(true,false,false);
   }
   renderer.setRenderTarget(prevRT);
+  /* an incomplete scene target (driver/format refusal)
+     would composite to black with only the flare sun
+     left standing: verify once per resize and fall back
+     to direct rendering, earth first, halo second */
+  try{
+    var gl=renderer.getContext();
+    var props=renderer.properties.get(BLOOM.sceneRT);
+    var fb=props&&props.__webglFramebuffer;
+    if(fb){
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+      var complete=gl.checkFramebufferStatus(gl.FRAMEBUFFER)
+        ===gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      if(!complete)BLOOM.enabled=false;
+    }
+  }catch(e){}
 }
 function renderFrame(){
   /* auto-iris exposure (J-Cosmos curve): rich night limb,
@@ -4808,6 +4923,7 @@ function entryTierFromMs(ms){
    Touch devices, whose tile-based presentation showed
    the blocks, get the longer proof. ---- */
 var entryPhase='boot'; /* boot -> measure -> present -> done */
+var entryFrameChecked=false,entryPresentResets=0;
 var entryWarm=0,entryTimes=[],entryPresented=0;
 var entryPresentStart=0,entryGl=null;
 var entryPx=new Uint8Array(4);
@@ -4855,8 +4971,14 @@ function resize(){
   if(entryPhase==='measure')return;
   if(entryPhase==='present'){
     resizeBloom();
-    entryPresented=0;
-    entryPresentStart=performance.now();
+    /* restart the proof on a settling viewport, but
+       bounded: a webview that keeps resizing must not
+       hold the veil forever */
+    if(entryPresentResets<2){
+      entryPresentResets++;
+      entryPresented=0;
+      entryPresentStart=performance.now();
+    }
     return;
   }
   resizeBloom();
@@ -5226,9 +5348,35 @@ function animate(){
   }else{
     renderFrame();
     if(entryPhase==='present'){
+      /* self-check the presented frame once: sky, stars,
+         city lights and the limb light up a sample grid
+         on any healthy frame. A near-black grid means
+         the scene target/composite path failed on this
+         GPU and only the flare sun survived -- drop to
+         direct rendering and re-prove before revealing */
+      if(!entryFrameChecked&&entryPresented>=2){
+        entryFrameChecked=true;
+        try{
+          var gl2=renderer.getContext();
+          var cw=renderer.domElement.width,
+              ch=renderer.domElement.height;
+          var px=new Uint8Array(4),lit=0;
+          for(var gy=1;gy<=8;gy++)for(var gx=1;gx<=8;gx++){
+            gl2.readPixels(Math.floor(cw*gx/9),
+              Math.floor(ch*gy/9),1,1,gl2.RGBA,
+              gl2.UNSIGNED_BYTE,px);
+            if(Math.max(px[0],px[1],px[2])>14)lit++;
+          }
+          if(lit<4&&BLOOM.enabled){
+            BLOOM.enabled=false;
+            entryPresented=0;
+            entryPresentStart=performance.now();
+          }
+        }catch(e){}
+      }
       entryPresented++;
-      var needFrames=BLOOM.software?2:(ENTRY_TOUCH?12:7);
-      var needMs=BLOOM.software?0:(ENTRY_TOUCH?600:250);
+      var needFrames=BLOOM.software?2:(ENTRY_TOUCH?8:7);
+      var needMs=BLOOM.software?0:(ENTRY_TOUCH?350:250);
       if(entryPresented>=needFrames
          &&performance.now()-entryPresentStart>=needMs)
         finishEntry();
@@ -5257,6 +5405,31 @@ function revealScene(){
   camera.up.copy(camUp);camera.lookAt(target);
   camera.updateMatrixWorld();camera.updateProjectionMatrix();
   try{renderer.compile(scene,camera);}catch(e){}
+  /* if a hero shader failed to link on this GPU (the
+     earth fragment is the heaviest program in the
+     scene), three silently skips the mesh and the
+     planet vanishes leaving only the sun. Verify the
+     linked programs and degrade gracefully instead:
+     earth falls back to a lit textured sphere, failed
+     shells hide rather than ghost */
+  try{
+    var gl3=renderer.getContext();
+    var programOk=function(mat){
+      var pr=mat&&mat.program&&mat.program.program;
+      return !pr||gl3.getProgramParameter(pr,
+        gl3.LINK_STATUS);
+    };
+    if(!programOk(earthMat)){
+      earthMesh.material=new THREE.MeshPhongMaterial({
+        map:earthMat.uniforms.uMap.value,
+        emissive:0x0a1830,shininess:8});
+    }
+    [realClouds,realCloudShadow,atmoInner,atmoOuter]
+      .forEach(function(m){
+        if(!programOk(m.material))m.visible=false;});
+    if(typeof auroraMesh!=='undefined'
+       &&!programOk(auroraMat))auroraMesh.visible=false;
+  }catch(e){}
   try{renderer.compile(flareScene,flareCam);}catch(e){}
   /* every fullscreen pass compiled now, not discovered
      one per frame during the measurement */
@@ -5286,12 +5459,22 @@ function revealScene(){
 }
 var entryReady=texPending.slice();
 if(document.fonts&&document.fonts.ready)
-  entryReady.push(document.fonts.ready);
+  entryReady.push(Promise.race([document.fonts.ready,
+    new Promise(function(r){setTimeout(r,2500);})]));
 /* no timed release: a texture that errors settles its
    promise, so this only ever waits on real work -- decode,
    upload, bakes. However long a desktop takes, the veil
    holds; it never lifts onto half-decoded mosaic. */
 Promise.all(entryReady).then(revealScene,revealScene);
+/* watchdog: the normal path still waits for every
+   texture, but a decode or font promise that never
+   settles on some webview must not strand the page
+   behind the veil with only its little sun showing.
+   Revealing early is safe by construction: placeholder
+   tints hold each body and the real maps swap in when
+   they land, rasterized through canvas, never as
+   half-decoded tiles */
+setTimeout(revealScene,9000);
 })();
 </script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script></body>
