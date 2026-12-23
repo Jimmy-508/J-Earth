@@ -167,6 +167,9 @@
      nothing here to hide -- the clock is simply present
      from the first frame, no fade, no cursor */
   body.scr{cursor:none}
+  /* roam / clock mode: the pointer rests invisible after
+     two still seconds, any movement brings it back */
+  body.cursor-hide,body.cursor-hide *{cursor:none!important}
   body.scr #bigclock{transition:none}
   #err{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:20;display:none;
     background:rgba(60,8,8,.85);color:#ffd9d9;padding:10px 16px;border-radius:12px;font-size:14px}
@@ -424,7 +427,7 @@ updateEphemeris(Date.now());
 
 var container=document.getElementById('scene');
 var renderer=new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,1.9));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure=1.12;
@@ -464,7 +467,7 @@ var TEX_DATA={
    placeholder tints popping in one by one or the
    half-decoded mosaic blocks a large data-URI image can
    upload as when it is drawn before its decode finishes. */
-var MAX_ANISO=Math.min(8,
+var MAX_ANISO=Math.min(16,
   renderer.capabilities.getMaxAnisotropy?renderer.capabilities.getMaxAnisotropy():1);
 var texPending=[];
 function loadTex(url,placeholder,onError){
@@ -476,7 +479,9 @@ function loadTex(url,placeholder,onError){
   var settle;
   texPending.push(new Promise(function(res){settle=res;}));
   var img=new Image();
-  img.onload=function(){
+  var applied=false;
+  function applyTexture(){
+    if(applied)return;applied=true;
     /* A texture first uploaded at placeholder size gets
        immutable GPU storage in WebGL2, so swapping its
        image for the real 2K map silently never appears.
@@ -488,7 +493,16 @@ function loadTex(url,placeholder,onError){
        wherever a slot still referenced it. No material
        needsUpdate either -- the map slot was already
        compiled in, only the texture object changes, so
-       a late landing never recompiles a program. */
+       a late landing never recompiles a program.
+       CRITICAL ORDER: this runs only after img.decode()
+       has resolved. Uploading on onload alone races the
+       tile-by-tile decode of a large data-URI JPEG: the
+       GPU receives a half-decoded bitmap whose unfinished
+       tiles are black mosaic blocks, and because the
+       texture is never re-uploaded those blocks survive
+       into the revealed scene, stair-stepping away only
+       as later frames happen to refresh them. Decode
+       first, then swap, then upload, then settle. */
     var real=new THREE.Texture(img);
     real.colorSpace=THREE.SRGBColorSpace;
     real.wrapS=THREE.RepeatWrapping;real.anisotropy=MAX_ANISO;
@@ -506,11 +520,13 @@ function loadTex(url,placeholder,onError){
       });
     }
     /* upload now, behind the veil, so the mipmap build
-       never stalls a visible frame; settle only once the
-       bitmap is fully decoded, not merely loaded */
+       never stalls a visible frame */
     try{renderer.initTexture(real);}catch(e){}
-    if(img.decode)img.decode().then(settle,settle);
-    else settle();
+    settle();
+  }
+  img.onload=function(){
+    if(img.decode)img.decode().then(applyTexture,applyTexture);
+    else applyTexture();
   };
   img.onerror=function(){if(onError)onError();settle();};
   img.src=url;
@@ -561,6 +577,7 @@ var _skyV=new THREE.Vector3(),_skyV2=new THREE.Vector3(),
     _skyQ=new THREE.Quaternion();
 function skyGauss(){return (Math.random()+Math.random()+Math.random()-1.5)/1.5;}
 
+texPending.push(new Promise(function(skyDone){
 setTimeout(function skyDome(){
   var bakeScene=new THREE.Scene();
   var bakeMat=new THREE.ShaderMaterial({
@@ -615,7 +632,12 @@ setTimeout(function skyDome(){
         'gl_FragColor=vec4(c.rgb*uOpacity,1.0);}',
       side:THREE.BackSide,depthWrite:false}));
   dome.renderOrder=-10;dome.frustumCulled=false;skyGroup.add(dome);
+  /* baked behind the veil: present at full strength in the
+     first revealed frame, never fading in over it */
+  skyFade=1;skyDomeMat.uniforms.uOpacity.value=1;
+  skyDone();
 },30);
+}));
 
 (function stars(){
   var c=document.createElement('canvas');c.width=c.height=64;
@@ -813,7 +835,7 @@ var cloudFrag=[
  '  vec3 sd2=normalize(rd+vec3(warp,warp2*0.5,warp2)*0.13);',
  '  vec4 cube=textureCube(uCube,sd2);',
  '  float dens=(uMode>1.5)?cube.b:cube.r;',
- '  float alpha=smoothstep(uCover,uCover+0.24,dens);',
+ '  float alpha=smoothstep(uCover,uCover+0.38,dens);',
  '  alpha*=0.60+0.68*cube.g;',
  '  float sunAmt=dot(d,sd);',
  '  if(uMode>0.5&&uMode<1.5){',
@@ -851,7 +873,7 @@ function buildClouds(){
      slow living motion the static texture cannot give */
   var cubeTex=bakeCloudCube();
   var cirrus=new THREE.Mesh(new THREE.SphereGeometry(R*1.030,72,48),
-    cloudMaterial(cubeTex,9.4,0.58,0.30,0.0085,2));
+    cloudMaterial(cubeTex,9.4,0.63,0.20,0.0085,2));
   cirrus.renderOrder=4;earthGroup.add(cirrus);cloudShells.push(cirrus);
 }
 /* buildClouds() runs in the entry warm-up, behind the veil */
@@ -869,7 +891,8 @@ function realCloudMaterial(shadow){
       uOffset:{value:0},uShadow:{value:shadow?1:0}},
     vertexShader:[
       'varying vec2 vUv;varying vec3 vNormalW;varying vec3 vWorldPos;',
-      'void main(){vUv=uv;',
+      'varying vec3 vDir;',
+      'void main(){vUv=uv;vDir=normalize(position);',
       '  vNormalW=normalize(mat3(modelMatrix)*normal);',
       '  vec4 w=modelMatrix*vec4(position,1.0);vWorldPos=w.xyz;',
       '  gl_Position=projectionMatrix*viewMatrix*w;}'].join('\n'),
@@ -877,14 +900,40 @@ function realCloudMaterial(shadow){
       'uniform sampler2D uMap;uniform vec3 uSunDir;',
       'uniform float uOffset;uniform float uShadow;',
       'varying vec2 vUv;varying vec3 vNormalW;varying vec3 vWorldPos;',
+      'varying vec3 vDir;',
+      NOISE_GLSL,
+      /* density with living structure: the 2K map gives the
+         weather systems, two octaves of 3D noise break its
+         smooth blobs into billows and wisps, so the deck
+         reads as vapour with depth instead of grey paint --
+         and stays structured when the camera comes close,
+         where the map alone would go soft */
+      'float cloudDens(vec2 uv,vec3 dir,float detail){',
+      '  float base=texture2D(uMap,uv).r;',
+      '  float billow=fbm3(dir*14.0+vec3(uOffset*40.0,0.0,3.1));',
+      '  float wisp=noise3(dir*46.0+vec3(uOffset*90.0,7.7,0.0));',
+      '  float d=base+(billow-0.5)*0.34*detail',
+      '           +(wisp-0.5)*0.16*detail;',
+      '  return clamp(d,0.0,1.0);',
+      '}',
       'void main(){',
       '  vec3 N=normalize(vNormalW);vec3 L=normalize(uSunDir);',
       '  float ndl=dot(N,L);',
+      '  vec3 V=normalize(cameraPosition-vWorldPos);',
+      '  float camDist=length(cameraPosition-vWorldPos);',
+      /* procedural structure fades in as the lens closes,
+         so from afar the real weather map leads and up
+         close the billows carry the detail */
+      '  float detail=mix(0.55,1.25,',
+      '    smoothstep(9.0,2.6,camDist));',
       /* shadow shell samples the deck nudged sunward */
       '  vec2 uv=vUv+vec2(uOffset,0.0);',
       '  if(uShadow>0.5)uv+=vec2(L.x,-L.y)*0.012;',
-      '  float dens=texture2D(uMap,uv).r;',
-      '  float alpha=smoothstep(0.14,0.82,dens);',
+      '  float dens=cloudDens(uv,vDir,detail);',
+      /* soft vapour edge: a wide, eased alpha ramp, thin
+         veils at the fringe, near-solid only in the cores */
+      '  float alpha=smoothstep(0.10,0.86,dens);',
+      '  alpha=pow(alpha,1.35);',
       '  if(uShadow>0.5){',
       /* cloud shadows belong to daylight; never let the
          multiply shell eat the city lights after sunset */
@@ -894,23 +943,46 @@ function realCloudMaterial(shadow){
          geometric terminator, as scattered sky light does */
       '  float diffuse=clamp((ndl+0.14)/1.14,0.0,1.0);',
       '  diffuse=pow(diffuse,1.12);',
-      '  vec3 col=mix(vec3(0.088,0.112,0.172),',
-      '               vec3(1.06,1.04,1.01),diffuse);',
-      /* self-shadowing from denser cloud toward the sun */
-      '  float densSun=texture2D(uMap,uv+vec2(L.x,-L.y)*0.020).r;',
-      '  col*=clamp(1.22-densSun*0.85,0.42,1.10);',
-      /* terminator: white -> gold -> ember, soft and wide */
+      /* volume: dense cores catch full sun on their tops,
+         thin edges go translucent and cool; the colour
+         never sits at one flat grey-white */
+      '  float core=smoothstep(0.45,0.95,dens);',
+      '  vec3 lit=mix(vec3(0.86,0.90,0.98),',
+      '               vec3(1.10,1.07,1.02),core);',
+      '  vec3 shade=mix(vec3(0.30,0.38,0.55),',
+      '                 vec3(0.52,0.58,0.72),core);',
+      '  vec3 col=mix(vec3(0.075,0.098,0.158),',
+      '               mix(shade,lit,diffuse),',
+      '               clamp(diffuse*1.25+0.08,0.0,1.0));',
+      /* self-shadowing: two taps toward the sun, a near
+         one for billow relief and a far one for whole
+         systems shading their neighbours */
+      '  float densNear=cloudDens(uv+vec2(L.x,-L.y)*0.010,',
+      '    vDir,detail);',
+      '  float densFar=texture2D(uMap,',
+      '    uv+vec2(L.x,-L.y)*0.030).r;',
+      '  float selfSh=clamp(1.18-densNear*0.55-densFar*0.42,',
+      '    0.38,1.08);',
+      '  col*=mix(1.0,selfSh,clamp(diffuse+0.25,0.0,1.0));',
+      /* terminator: white -> gold -> ember, soft and wide,
+         strongest on the thin edges that transmit light */
       '  float term=exp(-pow(ndl/0.16,2.0));',
       '  float ember=exp(-pow((ndl+0.10)/0.075,2.0));',
-      '  col=mix(col,vec3(1.05,0.62,0.34),term*0.42);',
+      '  float transmit=alpha*(1.0-alpha)*4.0;',
+      '  col=mix(col,vec3(1.06,0.62,0.34),',
+      '    term*(0.30+0.30*transmit));',
       '  col=mix(col,vec3(0.72,0.30,0.18),ember*0.38);',
       /* silver lining on thin edges facing the sun */
-      '  vec3 V=normalize(cameraPosition-vWorldPos);',
       '  float fwd=pow(clamp(dot(V,-L)*0.5+0.5,0.0,1.0),5.0);',
-      '  col+=fwd*alpha*(1.0-alpha)*vec3(0.55,0.42,0.30);',
+      '  col+=fwd*transmit*0.28*vec3(0.55,0.42,0.30);',
+      /* limb thinning: the deck feathers out at the
+         silhouette instead of ending in a cut shell edge */
+      '  float ndv=max(dot(N,V),0.0);',
+      '  float limbFade=smoothstep(0.0,0.22,ndv);',
       /* thinner after dark: city light diffuses up through
          the deck instead of being painted over by it */
-      '  float a=alpha*0.94*clamp(0.36+diffuse+term*0.55,0.36,1.0);',
+      '  float a=alpha*0.96*limbFade',
+      '    *clamp(0.34+diffuse+term*0.55,0.34,1.0);',
       '  gl_FragColor=vec4(col,a);',
       '}'].join('\n'),
     transparent:true,depthWrite:false,
@@ -982,13 +1054,24 @@ var earthMat=new THREE.ShaderMaterial({
     '}',
     'void main(){',
     '  vec3 dirL=normalize(vDir);',
-    '  vec3 tex=texture2D(uMap,vUv).rgb;',
+    /* close-range clarity: as the lens nears the surface a
+       sharper mip is read (negative bias) and procedural
+       micro-relief fades in, so the ground keeps structure
+       instead of dissolving into low-resolution softness;
+       from afar both vanish and the real map leads */
+    '  float camDist=length(cameraPosition-vWorldPos);',
+    '  float closeUp=smoothstep(8.5,2.4,camDist);',
+    '  vec3 tex=texture2D(uMap,vUv,-0.85*closeUp).rgb;',
     '  vec3 N=normalize(vNormalW);',
     '  vec3 L=normalize(uSunDir);',
     '  vec3 V=normalize(cameraPosition-vWorldPos);',
     '  float ocean=smoothstep(0.03,0.20,tex.b-max(tex.r,tex.g));',
     '  float detail=noise3(vDir*95.0);',
+    '  float micro=fbm3(vDir*260.0+4.7);',
+    '  float grain=noise3(vDir*720.0+9.3);',
     '  vec3 landCol=tex*(0.94+0.12*detail);',
+    '  landCol*=1.0+closeUp*((micro-0.5)*0.30',
+    '    +(grain-0.5)*0.13);',
     '  float currents=noise3(vDir*5.0+vec3(uTime*0.004,0.0,0.0));',
     '  vec3 oceanCol=mix(tex*0.86,tex*1.10+vec3(0.0,0.025,0.045),currents);',
     '  float oceanLum=dot(oceanCol,vec3(0.333));',
@@ -998,7 +1081,12 @@ var earthMat=new THREE.ShaderMaterial({
     '  float ndl=dot(N,L);',
     /* wrapped diffuse: scattered skylight past the terminator */
     '  float diffuse=pow(clamp((ndl+0.13)/1.13,0.0,1.0),1.14);',
-    '  vec3 col=albedo*(0.052+1.22*diffuse);',
+    /* micro-relief shading: low sun rakes across the
+       procedural terrain grain when close, the way real
+       topography catches first light */
+    '  float relief=1.0+closeUp*(micro-0.5)*0.55',
+    '    *clamp(1.15-abs(ndl),0.25,1.0);',
+    '  vec3 col=albedo*(0.052+1.22*diffuse*relief);',
     '  col+=albedo*vec3(0.020,0.034,0.070)*(1.0-diffuse);',
     /* cinematic fill: a cool blue bounce from the camera
        side, the way a film set lights a night hemisphere.
@@ -1528,25 +1616,40 @@ var sunMat=new THREE.ShaderMaterial({
     '  col=mix(col,surf*vec3(1.14,1.04,0.94),0.45);',
     '  col*=0.94+0.12*gran2;',
     '  vec3 V=normalize(cameraPosition-vW);',
-    '  float limb=pow(max(dot(V,normalize(vN)),0.0),0.6);',
-    '  col=mix(col*vec3(0.78,0.48,0.22),col*1.55,limb);',
+    '  float ndv=max(dot(V,normalize(vN)),0.0);',
+    '  float limb=pow(ndv,0.55);',
+    /* limb darkening the way the real photosphere does it:
+       the rim is visibly dimmer and redder than the centre,
+       a gradient across the whole outer third of the disc,
+       never a uniform disc with a knife edge */
+    '  col=mix(col*vec3(0.62,0.34,0.13),col*1.55,limb);',
+    '  col=mix(col,col*vec3(1.0,0.72,0.42),',
+    '    smoothstep(0.55,0.05,ndv)*0.55);',
     /* HDR core: on screen the disc still clips to white,
        but the extra stops are what the bloom halos --
        without them the sun is only just past threshold
        and the glow never materialises */
-    '  col*=mix(1.10,2.30,pow(limb,1.5));',
-    '  gl_FragColor=vec4(col,1.0);',
+    '  col*=mix(0.42,2.30,pow(limb,1.5));',
+    /* feathered rim: alpha eases out over the outer disc
+       so the edge melts into the corona glow behind it;
+       with depthWrite off the corona genuinely shows
+       through the feather instead of being depth-cut */
+    '  float feather=smoothstep(0.0,0.30,ndv);',
+    '  gl_FragColor=vec4(col,feather);',
     '}'].join('\n')});
+sunMat.transparent=true;sunMat.depthWrite=false;
 var sunMesh=new THREE.Mesh(new THREE.SphereGeometry(SUN_R,64,44),sunMat);
-sunMesh.position.copy(sunPos);scene.add(sunMesh);
+sunMesh.position.copy(sunPos);sunMesh.renderOrder=1;
+scene.add(sunMesh);
 
 var coronaTex=(function(){
   var c=document.createElement('canvas');c.width=c.height=256;
   var g=c.getContext('2d');
   var gr=g.createRadialGradient(128,128,0,128,128,128);
   gr.addColorStop(0,'rgba(255,255,250,1)');
-  gr.addColorStop(0.07,'rgba(255,250,232,.88)');
-  gr.addColorStop(0.18,'rgba(255,240,210,.52)');
+  gr.addColorStop(0.05,'rgba(255,252,240,.96)');
+  gr.addColorStop(0.11,'rgba(255,246,220,.78)');
+  gr.addColorStop(0.20,'rgba(255,236,200,.50)');
   gr.addColorStop(0.38,'rgba(255,216,162,.20)');
   gr.addColorStop(0.66,'rgba(255,192,130,.06)');
   gr.addColorStop(1,'rgba(255,175,105,0)');
@@ -1557,7 +1660,8 @@ function sunSprite(scale,opacity,color){
   var s=new THREE.Sprite(new THREE.SpriteMaterial({map:coronaTex,color:color,
     transparent:true,opacity:opacity,depthWrite:false,
     blending:THREE.AdditiveBlending}));
-  s.position.copy(sunPos);s.scale.set(scale,scale,1);scene.add(s);
+  s.position.copy(sunPos);s.scale.set(scale,scale,1);
+  s.renderOrder=2;scene.add(s);
   return s;
 }
 var sunCore=sunSprite(SUN_R*3.1,0.80,0xfffdf4);
@@ -3049,15 +3153,23 @@ function earthOrbitPoint(distR,az,elev){
 function limbGlidePose(t,clockFraming){
   t=clamp(t,0,1);
   var m=aspectMix();
-  var distR=lerp(2.12,1.82,m)+Math.sin(t*Math.PI)*0.14;
-  var az=0.36+t*0.64,elev=0.30-t*0.16;
+  /* ISS framing: skim low on a long lens so the limb arc
+     compresses into a near-straight glowing line across
+     the lower third, tilted on a diagonal, the upper
+     frame left as negative space */
+  var distR=lerp(1.78,1.58,m)+Math.sin(t*Math.PI)*0.10;
+  var az=0.36+t*0.64,elev=0.24-t*0.13;
   var cam=earthOrbitPoint(distR,az,elev);
-  var focus=earthOrbitPoint(1.02,az+0.48,elev-0.10);
-  var localUp=cam.clone().normalize();
-  var fov=lerp(47,40,m);
+  var focus=earthOrbitPoint(1.02,az+0.55,elev-0.12);
+  var radial=cam.clone().normalize();
+  var tangent=new THREE.Vector3()
+    .crossVectors(radial,earthSunBasis().up).normalize();
+  var localUp=radial.clone()
+    .addScaledVector(tangent,0.38).normalize();
+  var fov=lerp(44,35,m);
   var tgt=screenAim(cam,focus,localUp,fov,
-    lerp(0,-0.07,m),
-    lerp(0.14,0.08,m)+(clockFraming?0.04:0));
+    lerp(-0.04,-0.11,m),
+    lerp(0.24,0.17,m)+(clockFraming?0.04:0));
   return pose(cam,tgt,localUp,null,R,fov);
 }
 /* night-side cruise: city lights below, twilight limb
@@ -3065,15 +3177,18 @@ function limbGlidePose(t,clockFraming){
 function nightCitiesPose(t,seed,clockFraming){
   t=clamp(t,0,1);
   var m=aspectMix(),sign=seed>0.5?1:-1;
-  var distR=lerp(2.68,2.32,m)-Math.sin(t*Math.PI)*0.18;
-  var az=sign*(1.84-t*0.52),elev=0.20-t*0.20;
+  var distR=lerp(2.45,2.14,m)-Math.sin(t*Math.PI)*0.16;
+  var az=sign*(1.84-t*0.52),elev=0.16-t*0.18;
   var cam=earthOrbitPoint(distR,az,elev);
-  var focus=earthOrbitPoint(0.86,sign*(1.28-t*0.22),0.04);
+  var focus=earthOrbitPoint(0.86,sign*(1.28-t*0.22),0.02);
   var b=earthSunBasis();
-  var fov=lerp(47,39,m);
+  var fov=lerp(45,37,m);
+  /* the lit limb glimmers along one vertical third, the
+     city field spreads across the lower frame, dark sky
+     holds the rest */
   var tgt=screenAim(cam,focus,b.up,fov,
-    lerp(0.02,sign*0.12,m),
-    lerp(0.12,0.04,m)+(clockFraming?0.04:0));
+    lerp(0.06,sign*0.17,m),
+    lerp(0.20,0.13,m)+(clockFraming?0.04:0));
   return pose(cam,tgt,b.up,null,R,fov);
 }
 function planetPose(b){
@@ -3119,10 +3234,13 @@ function earthShotPose(p){
     .multiplyScalar(Math.cos(elev)*Math.cos(az))
     .addScaledVector(perpSide,Math.cos(elev)*Math.sin(az))
     .addScaledVector(perpUp,Math.sin(elev)).normalize();
-  var dist=frameDist(lerp(5.7,4.45,e)
+  var dist=frameDist(lerp(6.15,4.65,e)
     -0.25*Math.sin(p*Math.PI));
-  var tgt=perpSide.clone().multiplyScalar(-0.18+0.36*e)
-    .addScaledVector(perpUp,0.10-0.16*e)
+  /* the disc enters on the left third under open sky and
+     settles toward the right as the terminator rakes in,
+     never parked in the middle */
+  var tgt=perpSide.clone().multiplyScalar(-0.40+0.72*e)
+    .addScaledVector(perpUp,0.26-0.40*e)
     .multiplyScalar(R);
   return pose(dir.multiplyScalar(dist),tgt,perpUp.clone(),
     null,R,lerp(45,38.5,e));
@@ -3136,8 +3254,12 @@ function moonShotPose(p){
     .addScaledVector(UP_Y,0.24).normalize();
   dir.applyAxisAngle(UP_Y,lerp(-0.38,0.44,e));
   dir.addScaledVector(UP_Y,lerp(0.10,-0.06,e)).normalize();
+  var moonSide=new THREE.Vector3()
+    .crossVectors(UP_Y,dir).normalize();
   var tgt=moonPos.clone()
-    .addScaledVector(SUN_DIR,0.09*(1-e));
+    .addScaledVector(SUN_DIR,0.09*(1-e))
+    .addScaledVector(moonSide,0.30-0.14*e)
+    .addScaledVector(UP_Y,0.13-0.05*e);
   return pose(moonPos.clone().addScaledVector(dir,
       frameDist(lerp(3.0,2.2,e))),
     tgt,UP_Y.clone(),moonObj,MOON_R,lerp(45,39,e));
@@ -3161,7 +3283,10 @@ function wideShotPose(p){
   var dist=lerp(frameDist(a>=1.15?16.6:16.2),
     frameDist(a>=1.15?12.8:13.4),e);
   var tgt=SUN_DIR.clone().multiplyScalar(3.0*(1-b))
-    .lerp(moonPos.clone().multiplyScalar(0.25),e*0.7);
+    .addScaledVector(UP_Y,1.35)
+    .addScaledVector(perpSide,-1.15*(1-b))
+    .lerp(moonPos.clone().multiplyScalar(0.25)
+      .addScaledVector(UP_Y,0.9),e*0.7);
   return pose(dir.multiplyScalar(dist),tgt,UP_Y.clone(),
     null,R,lerp(46,40,e));
 }
@@ -3180,7 +3305,9 @@ function solarShotPose(p){
       1020,2280);
   return pose(sunPos.clone()
       .addScaledVector(dir,base*lerp(1.12,0.86,e)),
-    sunPos.clone(),ECL_N.clone(),null,SUN_R);
+    sunPos.clone().addScaledVector(ECL_E2,base*0.085)
+      .addScaledVector(ECL_N,base*0.045),
+    ECL_N.clone(),null,SUN_R);
 }
 var VIEWS={
   /* every destination is already moving when the
@@ -3382,6 +3509,13 @@ function planetShotPose(id,t,seed){
   p.pos.copy(p.target).add(off);
   var sunDir=sunPos.clone().sub(b.pos).normalize();
   p.target.addScaledVector(sunDir,b.r*0.20*(1-t));
+  /* off-centre on a third, space opening ahead of the
+     sweep, the way the spacecraft portraits compose */
+  var viewDir=p.target.clone().sub(p.pos).normalize();
+  var frameRight=new THREE.Vector3()
+    .crossVectors(viewDir,p.up).normalize();
+  p.target.addScaledVector(frameRight,
+    b.r*1.15*(seed>0.5?-1:1)*(1-t*0.35));
   p.fov=lerp(46,38,aspectMix());
   return p;
 }
@@ -3738,6 +3872,33 @@ if(!SCR){
     });
   wakeUI();
 }
+/* pointer rest: entering the roam or clock mode starts a
+   two-second count; stillness hides the cursor, movement
+   shows it again and restarts the count. Outside those
+   modes the cursor always stays. */
+var lastMouseAt=performance.now(),cursorHidden=false;
+window.addEventListener('pointermove',function(e){
+  if(e.pointerType&&e.pointerType!=='mouse')return;
+  lastMouseAt=performance.now();
+  if(cursorHidden){cursorHidden=false;
+    document.body.classList.remove('cursor-hide');}
+},{passive:true});
+window.addEventListener('pointerdown',function(e){
+  if(e.pointerType&&e.pointerType!=='mouse')return;
+  lastMouseAt=performance.now();
+  if(cursorHidden){cursorHidden=false;
+    document.body.classList.remove('cursor-hide');}
+},{passive:true});
+setInterval(function(){
+  if(SCR)return;
+  var resting=!!tour||clockMode;
+  var shouldHide=resting&&
+    performance.now()-lastMouseAt>2000;
+  if(shouldHide!==cursorHidden){
+    cursorHidden=shouldHide;
+    document.body.classList.toggle('cursor-hide',shouldHide);
+  }
+},200);
 
 var _off=new THREE.Vector3(),_right=new THREE.Vector3(),
     _axis=new THREE.Vector3(),_rot=new THREE.Quaternion();
@@ -4752,10 +4913,11 @@ function animate(){
    (bloom chain and flare overlay included) has rendered
    warm frames -- so the first visible frame is the
    finished picture, with no placeholder tints, no
-   half-decoded mosaic blocks and no compile hitch. A
-   generous timeout reveals anyway if anything stalls;
-   the placeholder swap still lands whenever a late
-   texture arrives. Screensaver mode has no veil: the
+   half-decoded mosaic blocks and no compile hitch.
+   There is deliberately no timeout release: the old
+   eight-second fallback lifted the veil onto textures
+   that were still decoding in black tiles on a slow
+   desktop. Screensaver mode has no veil: the
    numerals stand over black for the warm-up moment and
    the scene fades in behind them, chrome never
    created, nothing flashing. ---- */
@@ -4768,29 +4930,44 @@ function revealScene(){
   camera.updateMatrixWorld();camera.updateProjectionMatrix();
   try{renderer.compile(scene,camera);}catch(e){}
   try{renderer.compile(flareScene,flareCam);}catch(e){}
+  try{renderer.compile(fsScene,fsCam);}catch(e){}
   updateSky(0.016);updateFlare(0.016);
-  renderFrame();renderFrame();
-  var veil=document.getElementById('veil');
-  if(veil){
-    veil.style.opacity='0';
-    veil.style.pointerEvents='none';
-    setTimeout(function(){
-      if(veil.parentNode)veil.parentNode.removeChild(veil);
-    },1150);
+  /* warm frames spread over real rAFs, then a hard GPU
+     finish: texture uploads, mipmap builds and the whole
+     bloom chain are complete before the veil moves, so
+     the first visible frame is the finished picture */
+  var warm=0;
+  function warmFrame(){
+    renderFrame();
+    if(++warm<4){requestAnimationFrame(warmFrame);return;}
+    try{renderer.getContext().finish();}catch(e){}
+    var veil=document.getElementById('veil');
+    if(veil){
+      veil.style.opacity='0';
+      veil.style.pointerEvents='none';
+      setTimeout(function(){
+        if(veil.parentNode)veil.parentNode.removeChild(veil);
+      },1150);
+    }
+    if(SCR){
+      container.style.transition='opacity 1.4s ease';
+      container.style.opacity='1';
+    }
+    perfStart=performance.now()+4500;
+    lastInteract=performance.now();wakeUI();
+    lastMouseAt=performance.now();
+    requestAnimationFrame(animate);
   }
-  if(SCR){
-    container.style.transition='opacity 1.4s ease';
-    container.style.opacity='1';
-  }
-  perfStart=performance.now()+4500;
-  lastInteract=performance.now();wakeUI();
-  requestAnimationFrame(animate);
+  requestAnimationFrame(warmFrame);
 }
 var entryReady=texPending.slice();
 if(document.fonts&&document.fonts.ready)
   entryReady.push(document.fonts.ready);
+/* no timed release: a texture that errors settles its
+   promise, so this only ever waits on real work -- decode,
+   upload, bakes. However long a desktop takes, the veil
+   holds; it never lifts onto half-decoded mosaic. */
 Promise.all(entryReady).then(revealScene,revealScene);
-setTimeout(revealScene,8000);
 })();
 </script>
 <script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script></body>
