@@ -3122,8 +3122,11 @@ function updateFlare(dt){
 
 /* ================= camera & views =================
    Orbit around a target point: one-finger drag rotates,
-   pinch zooms, two-finger drag pans, wheel zooms,
-   double-tap returns to the sunrise. The camera
+   pinch zooms, two-finger drag pans, both mouse buttons
+   held drag pans the same way, wheel zooms, and a
+   double-click or double-tap on empty space resets the
+   current viewpoint's composed shot, flown there on the
+   same cinematic arc as every other journey. The camera
    language follows the J-Cosmos cinematic director:
    every hero shot is an authored trajectory, never a
    centred planet on a turntable. The camera flies low
@@ -4439,6 +4442,8 @@ function setEmbedFullscreen(on,source){
        continues, seamless. */
     if(typeof pointers!=='undefined')pointers.clear();
     if(typeof pinchDist!=='undefined')pinchDist=0;
+    if(typeof mousePan!=='undefined'){
+      mousePan=false;panGesture=false;lastTapAt=0;}
     if(typeof inertia!=='undefined'){
       inertia.active=false;inertia.x=inertia.y=0;}
     if(typeof fly!=='undefined'&&fly)fly=null;
@@ -4891,14 +4896,26 @@ function cancelTour(takeover){
   if(typeof el!=='undefined'&&el)el.style.filter='';
 }
 
-/* pointer input: 1 finger rotate, 2 finger pinch + pan */
-var pointers=new Map(),pinchDist=0,lastTap=0,dragMoved=0;
+/* pointer input: 1 finger rotate, 2 finger pinch + pan,
+   both mouse buttons held drag pans, double-click or
+   double-tap on empty space resets the composed shot */
+var pointers=new Map(),pinchDist=0,dragMoved=0;
 /* drag inertia: a released flick keeps gliding and
    decays, like a camera head with mass */
 var inertia={x:0,y:0,t:0,active:false};
 var tapStart=0,tapSwallow=false;
+/* the previous clean tap, for double-click pairing */
+var lastTapAt=0,lastTapX=0,lastTapY=0;
+/* both mouse buttons held: the drag pans instead of
+   rotating, latched until every button is released;
+   a panning gesture never counts as a tap or a flick */
+var mousePan=false,panGesture=false;
 var el=renderer.domElement;
 el.style.touchAction=EMBED?'pan-y':'none';
+/* the right button belongs to the two-button pan, so
+   its menu never opens over the scene */
+el.addEventListener('contextmenu',function(e){
+  e.preventDefault();});
 function farMode(){
   return currentView==='solar'||currentView==='planet'||
     camera.position.distanceTo(target)>80;
@@ -4906,22 +4923,29 @@ function farMode(){
 el.addEventListener('pointerdown',function(e){
   if(SCR||embedLocked())return; /* no hand on the strip */
   /* first touch after idle only wakes the menu */
-  tapSwallow=document.body.classList.contains('idle');
+  if(pointers.size===0)
+    tapSwallow=document.body.classList.contains('idle');
   wakeUI();
-  el.setPointerCapture(e.pointerId);
+  try{el.setPointerCapture(e.pointerId);}catch(err){}
+  /* a second mouse button arrives on the same pointer:
+     it joins the gesture instead of starting a new one */
+  var fresh=!pointers.has(e.pointerId);
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,
     t:performance.now()});
-  dragMoved=0;fly=null;lastInteract=performance.now();
+  if(fresh){
+    dragMoved=0;tapStart=performance.now();
+    panGesture=false;
+  }
+  fly=null;lastInteract=performance.now();
   inertia.active=false;inertia.x=inertia.y=0;
-  tapStart=performance.now();
   if(pointers.size===2){
     var p=[...pointers.values()];
     pinchDist=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+    panGesture=true;
   }
-  var now=performance.now();
-  if(pointers.size===1&&!tapSwallow&&now-lastTap<320&&!farMode())
-    goView(EMBED&&EMBED_LEVEL<2?'earth':'sunrise');
-  lastTap=now;
+  if(e.pointerType!=='touch'&&(e.buttons&3)===3){
+    mousePan=true;panGesture=true;
+  }
 });
 el.addEventListener('pointermove',function(e){
   if(SCR||embedLocked()||!pointers.has(e.pointerId))return;
@@ -4934,7 +4958,14 @@ el.addEventListener('pointermove',function(e){
   if(clockMode&&dragMoved>24)exitClockMode(true);
   if(dragMoved>8&&!clockMode){setActive(null);
     viewPristine=false;idleShot=null;cancelTour(true);}
-  if(pointers.size===1){
+  if(e.pointerType!=='touch'&&(e.buttons&3)===3){
+    mousePan=true;panGesture=true;}
+  if(mousePan&&e.pointerType!=='touch'){
+    /* both buttons held: the whole frame slides with
+       the hand, exactly like the two-finger pan */
+    panCamera(dx,dy);
+    inertia.active=false;inertia.x=inertia.y=0;
+  }else if(pointers.size===1){
     rotateCamera(dx,dy);
     var nowMs2=performance.now();
     var dtMs=Math.max(nowMs2-(prev.t||nowMs2),1);
@@ -4950,34 +4981,105 @@ el.addEventListener('pointermove',function(e){
   }
 });
 var raycaster=new THREE.Raycaster();
-function endPointer(e){
-  if(SCR||embedLocked())return;
-  var wasSingle=pointers.size===1;
-  pointers.delete(e.pointerId);
-  if(pointers.size<2)pinchDist=0;
-  /* the hand lets go: the micro-drift re-anchors here
-     and breathes on from the new framing */
-  if(pointers.size===0)driftT=0;
-  lastInteract=performance.now();
-  if(wasSingle&&!clockMode&&dragMoved>14&&
-     performance.now()-(inertia.t||0)<90&&
-     Math.hypot(inertia.x,inertia.y)>140){
-    inertia.x=clamp(inertia.x,-1400,1400);
-    inertia.y=clamp(inertia.y,-1400,1400);
-    inertia.active=true;
+/* empty space means the ray through that point meets no
+   body at its true size -- the fat pick proxies would
+   claim the sky around the limb, so they are not used */
+function isEmptyAt(x,y){
+  var ndc=new THREE.Vector2(
+    (x/window.innerWidth)*2-1,
+    -(y/window.innerHeight)*2+1);
+  raycaster.setFromCamera(ndc,camera);
+  var o=raycaster.ray.origin,d=raycaster.ray.direction;
+  for(var id in bodies){
+    var b=bodies[id];if(!b.pos)continue;
+    var r=b.ring?b.ring.outer*0.9:b.r*1.08;
+    var ox=b.pos.x-o.x,oy=b.pos.y-o.y,oz=b.pos.z-o.z;
+    var tca=ox*d.x+oy*d.y+oz*d.z;
+    if(tca<0)continue; /* behind the camera */
+    if(ox*ox+oy*oy+oz*oz-tca*tca<r*r)return false;
   }
+  return true;
+}
+/* reset: back to the current viewpoint's composed shot
+   -- a planet visit returns to that planet, clock mode
+   glides home to its sunrise -- always flown there on
+   the cinematic arc, never snapped */
+function resetView(){
+  if(SCR||embedLocked())return;
+  inertia.active=false;inertia.x=inertia.y=0;
+  lastInteract=performance.now();wakeUI();
+  if(clockMode){enterClockMode();return;}
+  if(currentView==='planet'){
+    var anchor=tour&&tour.entry?tour.entry.anchor:null;
+    if(anchor&&bodies[anchor]){goPlanet(anchor);return;}
+    if(selectedBody){goPlanet(selectedBody.id);return;}
+  }
+  var name=VIEWS[currentView]?currentView:'sunrise';
+  if(EMBED&&(EMBED_VIEW_UNLOCK[name]===undefined||
+      EMBED_VIEW_UNLOCK[name]>EMBED_LEVEL))name='earth';
+  goView(name);
+}
+function handleTap(e){
+  var now=performance.now();
+  var isDouble=!!lastTapAt&&now-lastTapAt<380&&
+    Math.hypot(e.clientX-lastTapX,e.clientY-lastTapY)<48;
+  lastTapAt=0;
   /* a clean tap on a planet (in solar view) flies to it */
-  if(wasSingle&&!tapSwallow&&dragMoved<9&&
-     performance.now()-tapStart<450&&farMode()&&e.type==='pointerup'){
+  if(farMode()&&!clockMode){
     updateProxies();
     var ndc=new THREE.Vector2(
       (e.clientX/window.innerWidth)*2-1,
       -(e.clientY/window.innerHeight)*2+1);
     raycaster.setFromCamera(ndc,camera);
     var hits=raycaster.intersectObjects(pickProxies,false);
-    if(hits.length)goPlanet(hits[0].object.userData.bodyId);
+    if(hits.length){
+      goPlanet(hits[0].object.userData.bodyId);return;}
+  }
+  /* double-click or double-tap on empty space resets;
+     on a body it does nothing -- the body is the subject,
+     not the way back */
+  if(isDouble){
+    if(isEmptyAt(e.clientX,e.clientY))resetView();
+    return;
+  }
+  lastTapAt=now;lastTapX=e.clientX;lastTapY=e.clientY;
+}
+function endPointer(e){
+  if(SCR||embedLocked())return;
+  /* one of two held mouse buttons released: the hand is
+     still on the scene, the pan stays latched, and no
+     tap or flick is read from the partial release */
+  if(e.pointerType!=='touch'&&e.type==='pointerup'&&
+      e.buttons!==0){
+    if(pointers.has(e.pointerId))
+      pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,
+        t:performance.now()});
+    lastInteract=performance.now();
+    return;
+  }
+  var wasSingle=pointers.size===1;
+  pointers.delete(e.pointerId);
+  if(pointers.size<2)pinchDist=0;
+  /* the hand lets go: the micro-drift re-anchors here
+     and breathes on from the new framing */
+  if(pointers.size===0){driftT=0;mousePan=false;}
+  lastInteract=performance.now();
+  if(wasSingle&&!panGesture&&!clockMode&&dragMoved>14&&
+     performance.now()-(inertia.t||0)<90&&
+     Math.hypot(inertia.x,inertia.y)>140){
+    inertia.x=clamp(inertia.x,-1400,1400);
+    inertia.y=clamp(inertia.y,-1400,1400);
+    inertia.active=true;
+  }
+  if(wasSingle&&!panGesture&&!tapSwallow&&dragMoved<9&&
+     performance.now()-tapStart<450&&
+     e.type==='pointerup'&&e.button===0){
+    handleTap(e);
+  }else if(dragMoved>=9||panGesture){
+    lastTapAt=0; /* a drag breaks double-click pairing */
   }
   tapSwallow=false;
+  if(pointers.size===0)panGesture=false;
 }
 el.addEventListener('pointerup',endPointer);
 el.addEventListener('pointercancel',endPointer);
