@@ -706,7 +706,7 @@ var NOISE_GLSL=[
    occasional shooting star. skyGroup follows the camera
    so the background sits at infinity. (From the original.) */
 var skyGroup=new THREE.Group();scene.add(skyGroup);
-var starMat,shooters=[],shootTimer=3.5,skyDomeMat=null,skyFade=0;
+var starMat,shooters=[],shootTimer=12,skyDomeMat=null,skyFade=0;
 var BAND_N=new THREE.Vector3(0.45,1,0.25).normalize();
 var _skyV=new THREE.Vector3(),_skyV2=new THREE.Vector3(),
     _skyQ=new THREE.Quaternion();
@@ -851,6 +851,8 @@ setTimeout(function(){queueGpuWork(function skyDome(){
   }
 })();
 function spawnShootingStar(){
+  /* never two in frame: one meteor at a time, in every mode */
+  for(var i=0;i<shooters.length;i++)if(shooters[i].active)return;
   for(var i=0;i<shooters.length;i++){
     var sh=shooters[i];
     if(sh.active)continue;
@@ -879,10 +881,11 @@ function updateSky(dt){
   shootTimer-=dt;
   if(shootTimer<=0){
     var rare=EMBED&&EMBED_LEVEL>=8;
-    shootTimer=rare?2.2+Math.random()*3.6
-      :5+Math.random()*9;
+    /* a rare, irregular moment: long skewed gaps, never a
+       shower and never two at once (guard in spawn) */
+    shootTimer=rare?14+Math.pow(Math.random(),1.6)*26
+      :22+Math.pow(Math.random(),1.6)*38;
     spawnShootingStar();
-    if(rare&&Math.random()<0.4)spawnShootingStar();
   }
   camera.getWorldQuaternion(_skyQ).invert();
   shooters.forEach(function(sh){
