@@ -429,7 +429,14 @@ function updateEphemeris(nowMs){
 updateEphemeris(Date.now());
 
 var container=document.getElementById('scene');
-var renderer=new THREE.WebGLRenderer({antialias:true});
+/* No MSAA on the default framebuffer: anti-aliasing lives
+   in the scene render target (see bloom section), and the
+   canvas only ever composites fullscreen quads, which have
+   no edges to smooth. A multisampled canvas would add a
+   redundant full-screen resolve to every presented frame
+   -- pure presentation-path load, worst on tile-based
+   mobile GPUs at entry. */
+var renderer=new THREE.WebGLRenderer({antialias:false});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,2));
 renderer.outputColorSpace=THREE.SRGBColorSpace;
 renderer.toneMapping=THREE.ACESFilmicToneMapping;
@@ -473,6 +480,23 @@ var TEX_DATA={
 var MAX_ANISO=Math.min(16,
   renderer.capabilities.getMaxAnisotropy?renderer.capabilities.getMaxAnisotropy():1);
 var texPending=[];
+/* Entry GPU work -- texture uploads with their mipmap
+   builds, cubemap bakes -- is serialized through one
+   queue, yielding a presented frame between jobs. Twelve
+   2K data-URI textures decoding, uploading and building
+   mipmaps in parallel, on top of shader compiles and
+   bakes, is exactly the initialization burst that left
+   black presentation tiles on entry; one job at a time,
+   behind the veil, the pipeline drains between each. */
+var gpuWorkChain=Promise.resolve();
+function queueGpuWork(fn){
+  function yieldFrame(){
+    return new Promise(function(res){
+      requestAnimationFrame(function(){res();});});
+  }
+  gpuWorkChain=gpuWorkChain.then(fn).then(yieldFrame,yieldFrame);
+  return gpuWorkChain;
+}
 function loadTex(url,placeholder,onError){
   var c=document.createElement('canvas');c.width=c.height=2;
   var g=c.getContext('2d');g.fillStyle=placeholder||'#223';g.fillRect(0,0,2,2);
@@ -506,7 +530,22 @@ function loadTex(url,placeholder,onError){
        into the revealed scene, stair-stepping away only
        as later frames happen to refresh them. Decode
        first, then swap, then upload, then settle. */
-    var real=new THREE.Texture(img);
+    /* Rasterize through a canvas before upload: on iOS
+       Safari img.decode() can resolve while a large
+       data-URI JPEG is still only partly decoded, and
+       uploading the <img> then bakes its unfinished
+       black tiles into the texture. drawImage forces
+       the complete bitmap to materialize first; the
+       canvas is the upload source, then the image
+       reference is restored for any later re-upload. */
+    var src=img;
+    try{
+      var rc=document.createElement('canvas');
+      rc.width=img.naturalWidth;rc.height=img.naturalHeight;
+      rc.getContext('2d').drawImage(img,0,0);
+      src=rc;
+    }catch(e){src=img;}
+    var real=new THREE.Texture(src);
     real.colorSpace=THREE.SRGBColorSpace;
     real.wrapS=THREE.RepeatWrapping;real.anisotropy=MAX_ANISO;
     real.needsUpdate=true;
@@ -525,11 +564,13 @@ function loadTex(url,placeholder,onError){
     /* upload now, behind the veil, so the mipmap build
        never stalls a visible frame */
     try{renderer.initTexture(real);}catch(e){}
+    real.image=img; /* canvas was only the upload source */
     settle();
   }
   img.onload=function(){
-    if(img.decode)img.decode().then(applyTexture,applyTexture);
-    else applyTexture();
+    var ready=img.decode?img.decode().catch(function(){})
+      :Promise.resolve();
+    ready.then(function(){queueGpuWork(applyTexture);});
   };
   img.onerror=function(){if(onError)onError();settle();};
   img.src=url;
@@ -581,7 +622,7 @@ var _skyV=new THREE.Vector3(),_skyV2=new THREE.Vector3(),
 function skyGauss(){return (Math.random()+Math.random()+Math.random()-1.5)/1.5;}
 
 texPending.push(new Promise(function(skyDone){
-setTimeout(function skyDome(){
+setTimeout(function(){queueGpuWork(function skyDome(){
   var bakeScene=new THREE.Scene();
   var bakeMat=new THREE.ShaderMaterial({
     vertexShader:'varying vec3 vDir;void main(){vDir=normalize(position);'+
@@ -639,7 +680,7 @@ setTimeout(function skyDome(){
      first revealed frame, never fading in over it */
   skyFade=1;skyDomeMat.uniforms.uOpacity.value=1;
   skyDone();
-},30);
+});},30);
 }));
 
 (function stars(){
@@ -1064,14 +1105,33 @@ var earthMat=new THREE.ShaderMaterial({
        from afar both vanish and the real map leads */
     '  float camDist=length(cameraPosition-vWorldPos);',
     '  float closeUp=smoothstep(8.5,2.4,camDist);',
-    '  vec3 tex=texture2D(uMap,vUv,-1.0*closeUp).rgb;',
+    /* pixel footprint in direction space: each procedural
+       octave fades as its wavelength nears one pixel, so
+       the surface never sparkles with aliased grain on a
+       DPR-1 desktop (MSAA only smooths geometry edges,
+       not shading detail). Close in, footprint is tiny
+       and every octave stands at full strength. */
+    '#if __VERSION__>=300 || defined(GL_OES_standard_derivatives)',
+    '  float footprint=length(fwidth(vDir));',
+    '#else',
+    '  float footprint=0.0;',
+    '#endif',
+    '  float detailFade=1.0-smoothstep(0.35,0.70,footprint*95.0);',
+    '  float microFade=1.0-smoothstep(0.35,0.70,footprint*260.0);',
+    '  float grainFade=1.0-smoothstep(0.35,0.70,footprint*720.0);',
+    /* the sharpened mip only helps while magnifying; at
+       minification distances it reads one mip too sharp
+       and coastlines shimmer, so ease it off there */
+    '  float mipBias=-closeUp*mix(0.25,1.0,',
+    '    smoothstep(0.0035,0.0010,footprint));',
+    '  vec3 tex=texture2D(uMap,vUv,mipBias).rgb;',
     '  vec3 N=normalize(vNormalW);',
     '  vec3 L=normalize(uSunDir);',
     '  vec3 V=normalize(cameraPosition-vWorldPos);',
     '  float ocean=smoothstep(0.03,0.20,tex.b-max(tex.r,tex.g));',
-    '  float detail=noise3(vDir*95.0);',
-    '  float micro=fbm3(vDir*260.0+4.7);',
-    '  float grain=noise3(vDir*720.0+9.3);',
+    '  float detail=0.5+(noise3(vDir*95.0)-0.5)*detailFade;',
+    '  float micro=0.5+(fbm3(vDir*260.0+4.7)-0.5)*microFade;',
+    '  float grain=0.5+(noise3(vDir*720.0+9.3)-0.5)*grainFade;',
     '  vec3 landCol=tex*(0.94+0.12*detail);',
     '  landCol*=1.0+closeUp*((micro-0.5)*0.30',
     '    +(grain-0.5)*0.13);',
@@ -1144,7 +1204,8 @@ var earthMat=new THREE.ShaderMaterial({
     '    float wn2=noise3(vDir*120.0+vec3(31.0,uTime*0.04,0.0))-0.5;',
     '    vec3 waveN=normalize(N+vec3(wn1,wn2,wn1*wn2)*0.05);',
     '    vec3 H=normalize(L+V);',
-    '    float spec=pow(max(dot(waveN,H),0.0),220.0)*ocean*0.55;',
+    '    float specFade=1.0-smoothstep(0.35,0.70,footprint*120.0);',
+    '    float spec=pow(max(dot(waveN,H),0.0),220.0)*ocean*0.55*specFade;',
     '    float sheen=pow(max(dot(N,H),0.0),22.0)*ocean*0.10;',
     '    col+=(spec+sheen)*vec3(1.0,0.93,0.82)*clamp(ndl+0.25,0.0,1.0);',
     '  }',
@@ -1153,6 +1214,7 @@ var earthMat=new THREE.ShaderMaterial({
     '  col+=fres*rayleigh*(0.020+0.60*diffuse+0.30*term);',
     '  gl_FragColor=vec4(col,1.0);',
     '}'].join('\n')});
+earthMat.extensions={derivatives:true};
 var earthMesh=new THREE.Mesh(new THREE.SphereGeometry(R,160,110),earthMat);
 earthGroup.add(earthMesh);
 
@@ -2396,6 +2458,14 @@ function driftClock(){
 
 function refreshDynamicChip(){
   if(clockMode||SCR)return;
+  /* no planet name while the camera is travelling: the
+     chip appears when the shot has arrived on its body.
+     The themed roam names itself via the passing label,
+     so the chip stays away for the whole montage. */
+  if(fly||tour){
+    if(chip)chip.classList.remove('show');
+    return;
+  }
   if(currentView==='moon'){
     showChip('月球',EPH.moonPhaseName+'・照亮 '
       +Math.round(EPH.moonIllum*100)+'%・月齡 '
@@ -3651,10 +3721,9 @@ function updateClockTour(dt){
   if(tour.t>=entry.dur)
     clockStartShot(clockNextEntry(entry.key));
 }
-/* passing-body name: while travelling, whichever body is
-   crossing the frame large and near the centre earns its
-   name beside it; while dwelling, the viewpoint's own
-   body is named. Fades and glides, never pops. */
+/* passing-body name: shown only once the camera has
+   arrived on a themed shot -- never during the
+   transition into it. Fades and glides, never pops. */
 var passLabel=document.getElementById('passLabel'),
     passName=document.getElementById('passName');
 var passState={name:'',x:window.innerWidth/2,
@@ -3679,25 +3748,13 @@ function updatePassLabel(dt){
           /(Math.max(w,h)*0.74)};
     };
     if(labelTour.transT>=labelTour.transDur){
-      /* the sunrise at home needs no name tag */
+      /* arrived: the theme's own body earns its name.
+         During the transition desired stays null and the
+         label fades out -- no name tags mid-flight. */
       var anchor=labelTour.entry.label
         ?bodies[labelTour.entry.anchor]:null;
       if(anchor)desired=project(anchor,labelTour.entry.label);
       if(desired&&(desired.x<-80||desired.x>w+80))desired=null;
-    }else{
-      var best=null,bestScore=0;
-      [bodies.sun,bodies.earth,bodies.moon].concat(PLANETS)
-        .forEach(function(b){
-          var q=project(b,b.name);if(!q)return;
-          if(q.x<w*0.06||q.x>w*0.94||q.y<h*0.16||q.y>h*0.92)
-            return;
-          if(q.apparentR<13||q.apparentR>h*0.62)return;
-          if(q.centrality<0.42)return;
-          var score=q.centrality*2
-            +Math.min(q.apparentR,120)/160;
-          if(score>bestScore){bestScore=score;best=q;}
-        });
-      desired=best;
     }
     if(desired){
       desired.x=clamp(desired.x,76,w-76);
@@ -4356,16 +4413,20 @@ window.addEventListener('keydown',function(e){
    composite also carries the auto-iris exposure: rich
    night, a breath at first light, settled full sun.
    Performance is decided ONCE, behind the entry veil,
-   from measured frame time (decideQualityTier below),
-   and then locked for the whole session: nothing ever
+   from measured frame time (entry sequence below), and
+   then locked for the whole session: nothing ever
    changes tier mid-performance, so the picture cannot
-   jump while a landscape is playing. The tiers only
-   ever touch the bloom chain, the MSAA sample count,
-   the aurora's finest octave, the cirrus shell and the
-   outer atmosphere shell. The pixel ratio, the texture
-   resolution, the anisotropy and the mip bias are never
-   reduced -- the surface stays at full resolution, so
-   closing in on the ground stays sharp. */
+   jump while a landscape is playing. The bloom is NEVER
+   switched off -- without the sun's halo the picture
+   loses its beauty entirely -- and MSAA is never dropped
+   to zero on a real GPU, because FXAA alone leaves the
+   surface edges jagged on a DPR-1 desktop. The tiers
+   only trade bloom resolution, the aurora's finest
+   octave, the cirrus shell and the outer atmosphere
+   shell. The pixel ratio, the texture resolution, the
+   anisotropy and the mip bias are never reduced -- the
+   surface stays at full resolution, so closing in on
+   the ground stays sharp. */
 var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.34,
   threshold:0.86,sceneRT:null,mips:[]};
 (function initBloom(){
@@ -4377,6 +4438,9 @@ var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.34,
     BLOOM.type=hdr?THREE.HalfFloatType:THREE.UnsignedByteType;
     BLOOM.samples=gl2?4:0;
     BLOOM.intelIntegrated=false;
+    BLOOM.appleTouch=/iPhone|iPad|iPod/.test(navigator.userAgent)
+      ||(navigator.platform==='MacIntel'
+        &&navigator.maxTouchPoints>1);
     if((navigator.hardwareConcurrency||8)<=2||
        (navigator.deviceMemory&&navigator.deviceMemory<=2)||!gl2)
       BLOOM.scale=0.34;
@@ -4388,19 +4452,35 @@ var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.34,
     var gpu=dbg?String(renderer.getContext().getParameter(
       dbg.UNMASKED_RENDERER_WEBGL)):'';
     if(/swiftshader|llvmpipe|software/i.test(gpu)){
-      BLOOM.scale=0.34;BLOOM.samples=0;BLOOM.software=true;}
-    /* Intel integrated graphics through ANGLE/D3D11: a
-       multisampled HalfFloat render target resolves in
-       32px tiles and, under load, presents unfinished
-       tiles as pure-black stair-stepped rectangles over
-       the limb -- the entry black blocks. That path is
-       never used on those GPUs; the composite runs FXAA
-       instead, so edges stay clean without the resolve. */
-    if(/intel/i.test(gpu)&&!/arc/i.test(gpu)){
-      BLOOM.intelIntegrated=true;BLOOM.samples=0;}
+      BLOOM.scale=0.34;BLOOM.samples=0;BLOOM.software=true;
+      BLOOM.sceneType=THREE.UnsignedByteType;}
+    /* The entry black blocks were a presentation-path
+       failure, not a performance one: a multisampled
+       HalfFloat render target resolving in tiles --
+       Intel integrated through ANGLE/D3D11 on desktop,
+       Apple tile-based GPUs on iPhone -- can present
+       unfinished tiles as pure-black stair-stepped
+       rectangles. The desktop blocks vanished when that
+       path was left; the iPhone, still on it, kept them.
+       So those GPUs render the scene into a plain RGBA8
+       multisampled target instead: the same 4x MSAA edge
+       quality (FXAA alone was not enough for the surface
+       on desktop), through the ordinary resolve every
+       default framebuffer uses. The bloom mips stay
+       HalfFloat, and the prefilter boosts the extracted
+       highlights to restore the halo energy the HDR
+       target would have carried past the clip point.
+       Nothing about the picture is reduced -- only the
+       resolve path changes. */
+    if(/intel/i.test(gpu)&&!/arc/i.test(gpu))
+      BLOOM.intelIntegrated=true;
+    BLOOM.safeResolve=BLOOM.intelIntegrated||BLOOM.appleTouch;
+    BLOOM.sceneType=BLOOM.safeResolve
+      ?THREE.UnsignedByteType:BLOOM.type;
   }catch(e){BLOOM.enabled=false;}
   BLOOM.available=BLOOM.enabled;
   BLOOM.baseSamples=BLOOM.samples||0;
+  if(!BLOOM.sceneType)BLOOM.sceneType=BLOOM.type;
 })();
 var fsScene=new THREE.Scene();
 var fsCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
@@ -4418,6 +4498,7 @@ function fsMaterial(frag,extra){
 }
 var prefilterMat=fsMaterial([
   'uniform sampler2D tDiffuse;uniform float uThreshold;',
+  'uniform float uBoost;',
   'varying vec2 vUv;',
   'void main(){',
   '  vec3 c=texture2D(tDiffuse,vUv).rgb;',
@@ -4428,8 +4509,11 @@ var prefilterMat=fsMaterial([
   '  float soft=clamp(lum-uThreshold+knee,0.0,2.0*knee);',
   '  soft=soft*soft/(4.0*knee+0.0001);',
   '  float contrib=max(soft,lum-uThreshold)/max(lum,0.0001);',
-  '  gl_FragColor=vec4(c*clamp(contrib,0.0,1.0),1.0);',
-  '}'].join('\n'),{uThreshold:{value:BLOOM.threshold}});
+  /* uBoost restores halo energy when the scene target
+     is RGBA8 and HDR highlights clipped at 1.0 */
+  '  gl_FragColor=vec4(c*clamp(contrib,0.0,1.0)*uBoost,1.0);',
+  '}'].join('\n'),{uThreshold:{value:BLOOM.threshold},
+   uBoost:{value:BLOOM.sceneType===THREE.HalfFloatType?1:2.3}});
 var downMat=fsMaterial([
   'uniform sampler2D tDiffuse;uniform vec2 uTexel;varying vec2 vUv;',
   'void main(){',
@@ -4517,14 +4601,20 @@ var compositeMat=fsMaterial([
   /* gentle highlight rolloff so the bloomed sun limb
      keeps its gradient instead of flat white */
   '  col=col/(1.0+max(col-vec3(1.0),vec3(0.0))*0.18);',
+  /* interleaved-gradient dither at the 8-bit output:
+     night gradients and the atmosphere limb stay smooth
+     instead of banding, on every scene-target format */
+  '  float ign=fract(52.9829189*fract(dot(gl_FragCoord.xy,',
+  '    vec2(0.06711056,0.00583715))));',
+  '  col+=(ign-0.5)/255.0;',
   '  gl_FragColor=vec4(col,1.0);',
   '}'].join('\n'),
   {tBloom:{value:null},uStrength:{value:BLOOM.strength},
    uExposure:{value:1.06},uFxaa:{value:0}});
 fsMesh.material=prefilterMat;
-function makeRT(w,h,samples,depth){
+function makeRT(w,h,samples,depth,type){
   return new THREE.WebGLRenderTarget(Math.max(2,w),Math.max(2,h),{
-    type:BLOOM.type,samples:samples||0,
+    type:type||BLOOM.type,samples:samples||0,
     minFilter:THREE.LinearFilter,magFilter:THREE.LinearFilter,
     depthBuffer:!!depth,stencilBuffer:false});
 }
@@ -4534,7 +4624,8 @@ function resizeBloom(){
   renderer.getDrawingBufferSize(_dbSize);
   var w=Math.max(2,Math.round(_dbSize.x)),
       h=Math.max(2,Math.round(_dbSize.y));
-  if(!BLOOM.sceneRT)BLOOM.sceneRT=makeRT(w,h,BLOOM.samples,true);
+  if(!BLOOM.sceneRT)
+    BLOOM.sceneRT=makeRT(w,h,BLOOM.samples,true,BLOOM.sceneType);
   else BLOOM.sceneRT.setSize(w,h);
   var mw=Math.max(2,Math.round(w*BLOOM.scale)),
       mh=Math.max(2,Math.round(h*BLOOM.scale));
@@ -4625,19 +4716,21 @@ function renderFrame(){
    lifts, on the real opening framing, and the chosen
    tier is fixed for the session. A landscape plays from
    first frame to last at one quality; nothing changes
-   under it. Only the bloom chain, MSAA samples, the
-   aurora detail octave, the cirrus shell and the outer
-   atmosphere shell are ever traded -- never the pixel
-   ratio, texture resolution, anisotropy or mip bias, so
-   the ground keeps its full sharpness at close range. */
+   under it. The bloom is never switched off and MSAA is
+   never dropped on a real GPU (see bloom header): tiers
+   trade only bloom resolution, the aurora detail octave,
+   the cirrus shell and the outer atmosphere shell --
+   never the pixel ratio, texture resolution, anisotropy
+   or mip bias, so the ground keeps its full sharpness
+   at close range. ---- */
 var qualityTier=-1;
 var AURORA_DETAIL_BASE=auroraMat.uniforms.uDetail.value;
 function applyQualityTier(t){
   qualityTier=t;
-  BLOOM.enabled=!!BLOOM.available&&t<3;
-  BLOOM.scale=[0.5,0.34,0.25,0.25][t];
-  BLOOM.samples=t===0?BLOOM.baseSamples
-    :t===1?Math.min(BLOOM.baseSamples,2):0;
+  BLOOM.enabled=!!BLOOM.available; /* halo is never traded away */
+  BLOOM.scale=[0.5,0.34,0.25,0.18][t];
+  BLOOM.samples=BLOOM.software?0
+    :(t<2?BLOOM.baseSamples:Math.min(BLOOM.baseSamples,2));
   if(BLOOM.sceneRT&&BLOOM.sceneRT.samples!==BLOOM.samples){
     BLOOM.sceneRT.dispose();BLOOM.sceneRT=null;}
   auroraMat.uniforms.uDetail.value=t===0?AURORA_DETAIL_BASE:0;
@@ -4646,42 +4739,80 @@ function applyQualityTier(t){
   compositeMat.uniforms.uFxaa.value=BLOOM.samples===0?1:0;
   resizeBloom();
 }
-function decideQualityTier(){
-  /* a software rasteriser needs no measurement: it is
-     the lowest tier by definition, and timing it would
-     only hold the veil for seconds of CPU rendering */
-  if(BLOOM.software){applyQualityTier(3);return 3;}
-  /* two warm frames first (shader compile, texture
-     upload, mipmap builds all land here, behind the
-     veil), then three timed frames. A 1px readback
-     after each forces the GPU pipeline to actually
-     finish, so the number is real frame cost on this
-     device at this resolution -- not queueing time. */
-  var gl=renderer.getContext();
-  var px=new Uint8Array(4);
-  function syncFrame(){
-    renderFrame();
-    try{gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px);}
-    catch(e){}
+function entryTierFromMs(ms){
+  return ms<=12.5?0:ms<=16?1:ms<=23?2:3;
+}
+
+/* ---- entry sequence: measure, then present, then fade.
+   The measurement used to run five full frames plus a
+   readPixels pipeline flush synchronously in one task,
+   right after texture uploads, cubemap bakes and shader
+   compiles -- an initialization burst whose queued GPU
+   work then raced the veil fade, and on the iPhone the
+   first presented frames arrived with black tiles.
+   Now each measurement frame is a real presented frame
+   behind the opaque veil (two warm, three timed, the
+   1px readback forcing true frame cost), the tier is
+   applied and locked, and only then does the veil drop
+   to 99.5% -- imperceptible, but not opaque, so the
+   compositor cannot occlusion-cull the canvas -- while
+   genuinely presented frames accumulate for a minimum
+   count AND a minimum time. The fade starts only after
+   the final render targets have been presented whole.
+   Touch devices, whose tile-based presentation showed
+   the blocks, get the longer proof. ---- */
+var entryPhase='boot'; /* boot -> measure -> present -> done */
+var entryWarm=0,entryTimes=[],entryPresented=0;
+var entryPresentStart=0,entryGl=null;
+var entryPx=new Uint8Array(4);
+var ENTRY_TOUCH=navigator.maxTouchPoints>0;
+function beginPresentPhase(){
+  entryPhase='present';entryPresented=0;
+  entryPresentStart=performance.now();
+  var veil=document.getElementById('veil');
+  if(veil){
+    veil.style.transition='none';
+    veil.style.opacity='0.995';
+    void veil.offsetWidth;
   }
-  syncFrame();syncFrame();
-  var times=[];
-  for(var i=0;i<3;i++){
-    var t0=performance.now();
-    syncFrame();
-    times.push(performance.now()-t0);
+}
+function finishEntry(){
+  entryPhase='done';
+  var veil=document.getElementById('veil');
+  if(veil){
+    veil.style.transition='';
+    veil.style.opacity='0';
+    veil.style.pointerEvents='none';
+    setTimeout(function(){
+      if(veil.parentNode)veil.parentNode.removeChild(veil);
+    },1150);
   }
-  times.sort(function(a,b){return a-b;});
-  var ms=times[1];
-  var tier=ms<=12.5?0:ms<=16?1:ms<=23?2:3;
-  applyQualityTier(tier);
-  return tier;
+  if(SCR){
+    container.style.transition='opacity 1.4s ease';
+    container.style.opacity='1';
+  }
+  lastInteract=performance.now();wakeUI();
+  lastMouseAt=performance.now();
 }
 
 function resize(){
   var w=window.innerWidth,h=window.innerHeight;
   renderer.setSize(w,h);
   camera.aspect=w/h;camera.updateProjectionMatrix();
+  /* during entry measurement the render targets keep
+     their size -- reallocating them mid-measurement is
+     allocation churn the presentation does not need;
+     applying the tier resizes them at the current size.
+     A resize during the presented-frames proof (iOS
+     chrome settling) reallocates once and restarts the
+     proof, so the fade never races a fresh target. */
+  if(entryPhase==='measure')return;
+  if(entryPhase==='present'){
+    resizeBloom();
+    entryPresented=0;
+    entryPresentStart=performance.now();
+    return;
+  }
   resizeBloom();
 }
 window.addEventListener('resize',resize);
@@ -4751,14 +4882,37 @@ function updateProxies(){
   });
 }
 var _lv=new THREE.Vector3(),_ld=new THREE.Vector3();
+var labelHideTimer=null;
 function updateLabels(){
   var camTargetDist=camera.position.distanceTo(target);
-  var show=!SCR&&(((currentView==='solar'||camTargetDist>90)&&!fly||
-    (fly&&currentView==='solar'))&&!clockMode&&
-    !(tour&&tour.transT<tour.transDur)&&
-    !document.body.classList.contains('idle'));
-  if(labelLayer){labelLayer.style.opacity=show?1:0;
-    labelLayer.style.visibility=show?'visible':'hidden';}
+  /* name tags belong to the arrived shot, never to the
+     journey: hidden through viewpoint flights, roam and
+     clock transitions and the momentum blend onto a
+     dwelling shot, then faded in on arrival */
+  var inTransition=!!fly
+    ||(tour&&tour.transT<tour.transDur)
+    ||(clockTour&&clockTour.transT<clockTour.transDur)
+    ||(viewPristine&&idleShot&&!idleShot.settled);
+  var show=!SCR&&!clockMode&&!inTransition
+    &&(currentView==='solar'||camTargetDist>90)
+    &&!document.body.classList.contains('idle');
+  if(labelLayer){
+    if(show){
+      if(labelHideTimer){clearTimeout(labelHideTimer);
+        labelHideTimer=null;}
+      labelLayer.style.visibility='visible';
+      labelLayer.style.opacity=1;
+    }else{
+      labelLayer.style.opacity=0;
+      if(!labelHideTimer&&
+         labelLayer.style.visibility!=='hidden'){
+        labelHideTimer=setTimeout(function(){
+          labelHideTimer=null;
+          labelLayer.style.visibility='hidden';
+        },850);
+      }
+    }
+  }
   var w=window.innerWidth,h=window.innerHeight;
   camera.getWorldDirection(_ld);
   LABEL_ORDER.forEach(function(id){
@@ -5012,7 +5166,28 @@ function animate(){
   starMat.uniforms.uTime.value=elapsed;
   updateSky(dt);
   updateFlare(dt);
-  renderFrame();
+  if(entryPhase==='measure'){
+    var t0=performance.now();
+    renderFrame();
+    try{entryGl.readPixels(0,0,1,1,entryGl.RGBA,
+      entryGl.UNSIGNED_BYTE,entryPx);}catch(e){}
+    if(++entryWarm>2)entryTimes.push(performance.now()-t0);
+    if(entryTimes.length>=3){
+      entryTimes.sort(function(a,b){return a-b;});
+      applyQualityTier(entryTierFromMs(entryTimes[1]));
+      beginPresentPhase();
+    }
+  }else{
+    renderFrame();
+    if(entryPhase==='present'){
+      entryPresented++;
+      var needFrames=BLOOM.software?2:(ENTRY_TOUCH?12:7);
+      var needMs=BLOOM.software?0:(ENTRY_TOUCH?600:250);
+      if(entryPresented>=needFrames
+         &&performance.now()-entryPresentStart>=needMs)
+        finishEntry();
+    }
+  }
 }
 /* ---- entry warm-up: the veil holds until every
    texture is decoded and uploaded, the cirrus bake is
@@ -5037,52 +5212,31 @@ function revealScene(){
   camera.updateMatrixWorld();camera.updateProjectionMatrix();
   try{renderer.compile(scene,camera);}catch(e){}
   try{renderer.compile(flareScene,flareCam);}catch(e){}
-  try{renderer.compile(fsScene,fsCam);}catch(e){}
+  /* every fullscreen pass compiled now, not discovered
+     one per frame during the measurement */
+  [prefilterMat,downMat,upMat,compositeMat].forEach(
+    function(m){
+      fsMesh.material=m;
+      try{renderer.compile(fsScene,fsCam);}catch(e){}
+    });
+  fsMesh.material=prefilterMat;
   updateSky(0.016);updateFlare(0.016);
-  /* Quality is measured and locked here, behind the
-     veil, on the real opening framing -- then never
-     touched again, so no landscape ever changes tier
-     mid-performance. The measurement frames double as
-     the warm frames: shader compile, texture upload and
-     mipmap builds all complete before the veil moves. */
-  decideQualityTier();
-  /* The scene then runs for several genuinely presented
-     frames before the veil fades. The veil sits at
-     99.5% opacity for those frames -- imperceptible,
-     but not fully opaque, so the compositor cannot
-     occlusion-cull the canvas beneath it: every canvas
-     tile is uploaded and presented while still covered,
-     instead of being demanded for the first time, under
-     full GPU load, in the middle of the fade. That
-     first-presentation demand is what showed as black
-     stair-stepped tile rectangles over the limb. */
-  var veil=document.getElementById('veil');
-  if(veil){
-    veil.style.transition='none';
-    veil.style.opacity='0.995';
-    void veil.offsetWidth;
+  /* Quality is measured and locked behind the veil, on
+     the real opening framing -- then never touched
+     again, so no landscape ever changes tier
+     mid-performance. The measurement runs across real
+     presented frames (animate's entry branch), never as
+     one synchronous burst racing the fade. A software
+     rasteriser needs no measurement: lowest tier by
+     definition, straight to the presented proof. */
+  entryGl=renderer.getContext();
+  if(BLOOM.software){
+    applyQualityTier(3);
+    beginPresentPhase();
+  }else{
+    entryPhase='measure';entryWarm=0;entryTimes=[];
   }
   requestAnimationFrame(animate);
-  var presented=0;
-  function waitPresented(){
-    if(++presented<(BLOOM.software?2:7)){
-      requestAnimationFrame(waitPresented);return;}
-    if(veil){
-      veil.style.transition='';
-      veil.style.opacity='0';
-      veil.style.pointerEvents='none';
-      setTimeout(function(){
-        if(veil.parentNode)veil.parentNode.removeChild(veil);
-      },1150);
-    }
-    if(SCR){
-      container.style.transition='opacity 1.4s ease';
-      container.style.opacity='1';
-    }
-    lastInteract=performance.now();wakeUI();
-    lastMouseAt=performance.now();
-  }
-  requestAnimationFrame(waitPresented);
 }
 var entryReady=texPending.slice();
 if(document.fonts&&document.fonts.ready)
