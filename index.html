@@ -179,6 +179,50 @@
   body.embed #scene,body.embed #scene canvas{touch-action:pan-y}
   body.embed #bigclock{display:none}
   body.embed #err{display:none}
+  /* embed fullscreen: the hand gets the camera back and
+     the bottom bar returns -- only the unlocked views,
+     never the clock. The bar and the exit cross exist
+     in the DOM from the start but are display:none in
+     the small window, so the strip stays pure landscape
+     with nothing to flash; fullscreen they appear, idle
+     four seconds and they slide/fade away together
+     (body.idle), any touch or mouse move brings them
+     back. The cross is never resident: it fades with
+     the bar and drifts a few pixels on a slow wander
+     while shown, so no bright glyph can burn into an
+     OLED. Flat liquid glass, no spherical highlight. */
+  body.embed #bar{display:none}
+  body.embed.embed-fs{touch-action:none}
+  body.embed.embed-fs #scene,
+  body.embed.embed-fs #scene canvas{touch-action:none}
+  body.embed.embed-fs #bar{display:flex}
+  #embedExit{position:fixed;z-index:8;display:none;
+    top:calc(14px + env(safe-area-inset-top,0px));
+    right:calc(14px + env(safe-area-inset-right,0px));
+    width:44px;height:44px;border-radius:50%;
+    align-items:center;justify-content:center;
+    appearance:none;cursor:pointer;
+    font-family:inherit;font-size:21px;font-weight:300;
+    line-height:1;color:rgba(232,244,255,.92);
+    background:rgba(8,16,34,.52);
+    border:1px solid rgba(150,190,255,.16);
+    backdrop-filter:blur(14px) saturate(1.3);
+    -webkit-backdrop-filter:blur(14px) saturate(1.3);
+    box-shadow:0 10px 34px rgba(0,0,8,.55),
+      inset 0 1px 0 rgba(200,225,255,.10);
+    transition:opacity .7s ease;
+    animation:embedExitDrift 67s ease-in-out infinite}
+  body.embed.embed-fs #embedExit{display:flex}
+  body.idle #embedExit{opacity:0;pointer-events:none}
+  @keyframes embedExitDrift{
+    0%{transform:translate(0,0)}
+    22%{transform:translate(6px,-4px)}
+    45%{transform:translate(3px,5px)}
+    68%{transform:translate(-5px,3px)}
+    86%{transform:translate(-6px,-3px)}
+    100%{transform:translate(0,0)}}
+  @media (prefers-reduced-motion:reduce){
+    #embedExit{animation:none}}
   body.embed #passName{font-size:clamp(12px,min(4.8vw,9vh),23px)}
   body.embed .pass-dot{margin-bottom:7px}
   body.embed .pass-line{margin-top:7px}
@@ -266,6 +310,20 @@ try{var _qs=new URLSearchParams(location.search);
    embed branch below is gated on EMBED. */
 var EMBED=false,EMBED_LEVEL=0,EMBED_AURORA=null;
 var EMBED_PAUSED=false;
+/* embed fullscreen: the small window is pure landscape
+   and takes no input; fullscreen (the host says so by
+   postMessage, or the frame itself fills the screen)
+   hands the camera back -- drag, pinch, wheel, keys and
+   the bottom bar -- but only the views the level has
+   unlocked, and never the clock. EMBED_FS_SOURCE
+   remembers who opened fullscreen so a size change
+   only closes what size opened: a host-opened
+   fullscreen on a short landscape phone must not be
+   mistaken for the viewing strip. */
+var EMBED_FS=false,EMBED_FS_SOURCE=null;
+var EMBED_VIEW_UNLOCK={sunrise:2,aurora:4,earth:0,
+  moon:5,wide:7,solar:7};
+function embedLocked(){return EMBED&&!EMBED_FS;}
 try{
   var _params=new URLSearchParams(location.search);
   EMBED=_params.get('embed')==='1';
@@ -288,6 +346,8 @@ if(EMBED){
     if(!d||typeof d!=='object')return;
     if(d.type==='pause')EMBED_PAUSED=true;
     else if(d.type==='resume')EMBED_PAUSED=false;
+    else if(d.type==='sunrise-fullscreen')
+      setEmbedFullscreen(!!d.value,'host');
   });
 }
 /* a small viewing window renders at CSS resolution -- the
@@ -296,7 +356,8 @@ if(EMBED){
    earns the fuller ratio back on resize */
 function embedPixelRatio(){
   var dpr=window.devicePixelRatio||1;
-  return Math.min(dpr,window.innerHeight<=360?1:1.6);
+  return Math.min(dpr,
+    !EMBED_FS&&window.innerHeight<=360?1:1.6);
 }
 var errBox=document.getElementById('err');
 window.addEventListener('error',function(e){
@@ -320,34 +381,71 @@ var SCR=false;
 try{SCR=new URLSearchParams(location.search).get('scr')==='1';}
 catch(e){}
 var labelLayer=null,chip=null,chipName=null,chipInfo=null,
-    barEl=null;
-if(SCR||EMBED){
-  document.body.classList.add(SCR?'scr':'embed');
+    barEl=null,embedExitEl=null;
+if(SCR){
+  document.body.classList.add('scr');
 }else{
-  labelLayer=document.createElement('div');
-  labelLayer.id='labels';
-  chip=document.createElement('div');chip.id='chip';
-  chipName=document.createElement('div');chipName.id='chipName';
-  chipInfo=document.createElement('div');chipInfo.id='chipInfo';
-  chip.appendChild(chipName);chip.appendChild(chipInfo);
+  if(EMBED)document.body.classList.add('embed');
+  else{
+    labelLayer=document.createElement('div');
+    labelLayer.id='labels';
+    chip=document.createElement('div');chip.id='chip';
+    chipName=document.createElement('div');chipName.id='chipName';
+    chipInfo=document.createElement('div');chipInfo.id='chipInfo';
+    chip.appendChild(chipName);chip.appendChild(chipInfo);
+    document.body.appendChild(labelLayer);
+    document.body.appendChild(chip);
+  }
+  /* the bottom bar: normal mode carries every view plus
+     the clock; embed carries only the views the level
+     has unlocked (a locked view's button is never
+     created, so it cannot be pressed or seen) and no
+     clock -- the strip hides the bar outright, embed
+     fullscreen slides it in and out. Earth is always
+     there: below Lv3 it is the night landscape, the
+     one scenery every level owns. */
   barEl=document.createElement('nav');barEl.id='bar';
   [['sunrise','日出'],['aurora','極光'],['earth','地球'],
    ['moon','月球'],['wide','全景'],['solar','太陽系'],
-   ['clock','時間模式']].forEach(function(v,i){
+   ['clock','時間模式']].forEach(function(v){
+    if(EMBED&&(v[0]==='clock'
+        ||EMBED_VIEW_UNLOCK[v[0]]>EMBED_LEVEL))return;
     var b=document.createElement('button');
     b.setAttribute('data-view',v[0]);b.textContent=v[1];
-    if(i===0)b.className='on';
+    if(!barEl.firstChild)b.className='on';
     barEl.appendChild(b);});
-  var creditEl=document.createElement('div');
-  creditEl.id='credit';
-  creditEl.innerHTML='© Designed by Jimmy Lin<br>'+
-    '<span style="font-size:10.5px;letter-spacing:.08em">'+
-    'Textures: Solar System Scope · CC BY 4.0</span>';
-  creditEl.style.textAlign='right';creditEl.style.lineHeight='1.7';
-  document.body.appendChild(labelLayer);
-  document.body.appendChild(chip);
   document.body.appendChild(barEl);
-  document.body.appendChild(creditEl);
+  if(EMBED){
+    embedExitEl=document.createElement('button');
+    embedExitEl.id='embedExit';embedExitEl.type='button';
+    embedExitEl.textContent='×';
+    embedExitEl.setAttribute('aria-label','退出全螢幕');
+    embedExitEl.addEventListener('click',function(){
+      /* the host owns the frame: ask it to leave
+         fullscreen. If this document itself is the
+         fullscreen element, leave directly too. The
+         chrome stays until the host answers (message,
+         fullscreenchange or the frame shrinking back
+         to the strip), so a slow host never strands
+         the viewer in a big locked window. */
+      embedNotify('sunrise-exit-fullscreen');
+      try{
+        if(document.fullscreenElement
+            &&document.exitFullscreen)
+          document.exitFullscreen();
+      }catch(e){}
+    });
+    document.body.appendChild(embedExitEl);
+  }else{
+    var creditEl=document.createElement('div');
+    creditEl.id='credit';
+    creditEl.innerHTML='© Designed by Jimmy Lin<br>'+
+      '<span style="font-size:10.5px;letter-spacing:.08em">'+
+      'Textures: Solar System Scope · CC BY 4.0</span>';
+    creditEl.style.textAlign='right';
+    creditEl.style.lineHeight='1.7';
+    document.body.appendChild(creditEl);
+  }
 }
 function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
 function lerp(a,b,t){return a+(b-a)*t;}
@@ -4058,6 +4156,7 @@ function updatePassLabel(dt){
     +(0.96+0.04*o).toFixed(3)+')';
 }
 function enterClockMode(instant){
+  if(EMBED)return; /* embed never shows the clock */
   clockMode=true;
   document.body.classList.add('clock-mode');
   setActive('clock');
@@ -4126,11 +4225,24 @@ function exitClockMode(stay){
   }
 }
 function toggleClockMode(){
+  if(EMBED)return;
   if(clockMode)exitClockMode(true);
   else enterClockMode();
 }
 function goView(name,instant){
-  if(SCR||EMBED)return;
+  if(SCR||embedLocked())return;
+  if(EMBED){
+    if(EMBED_VIEW_UNLOCK[name]===undefined
+        ||EMBED_VIEW_UNLOCK[name]>EMBED_LEVEL)return;
+    if(name==='earth'&&EMBED_LEVEL<3){
+      /* below the terminator unlock, Earth is the night
+         landscape -- the one scenery every level owns */
+      fly=null;viewPristine=false;idleShot=null;driftT=0;
+      lastInteract=performance.now();wakeUI();
+      startTourEntry(embedNightEntry());
+      return;
+    }
+  }
   if(clockMode)exitClockMode(false);
   var fn=VIEWS[name];if(!fn)return;
   setActive(name);currentView=name;
@@ -4157,8 +4269,17 @@ function goView(name,instant){
   startFly(fn,(name==='sunrise'||name==='aurora')?5.8:undefined);
 }
 function goPlanet(id){
-  if(SCR||EMBED)return;
+  if(SCR||embedLocked())return;
   var b=bodies[id];if(!b)return;
+  if(EMBED){
+    /* tapping a body in the far view obeys the same
+       unlocks as the bar: Earth always, the Moon at
+       Lv5, planet visits at Lv6, the Sun with the
+       solar view at Lv7 */
+    var need=id==='earth'?0:id==='moon'?5
+      :id==='sun'?7:6;
+    if(EMBED_LEVEL<need)return;
+  }
   if(clockMode)exitClockMode(false);
   wakeUI();lastInteract=performance.now();
   viewPristine=false;idleShot=null;driftT=0;tour=null;
@@ -4181,10 +4302,31 @@ barBtns.forEach(function(b){
 
 /* idle UI: 10 seconds without any movement and the bottom
    menu (with chip, labels, credit) slides away and fades;
-   the slightest activity brings it gliding back */
-var idleTimer=null,lastWake=0;
+   the slightest activity brings it gliding back. Embed
+   fullscreen keeps the same language on a shorter fuse:
+   the bar and the exit cross show on entry, idle four
+   seconds and they slide/fade away together, touch,
+   click or mouse move brings them back. The small
+   embed window has no chrome to wake at all. */
+var idleTimer=null,lastWake=0,embedChromeTimer=null;
+function wakeEmbedChrome(){
+  if(!EMBED_FS)return;
+  document.body.classList.remove('idle');
+  if(embedChromeTimer)clearTimeout(embedChromeTimer);
+  embedChromeTimer=setTimeout(function(){
+    embedChromeTimer=null;
+    if(!EMBED_FS)return;
+    /* a hand still holding the scene keeps the chrome;
+       it leaves four seconds after the hand does */
+    if(typeof pointers!=='undefined'&&pointers.size>0){
+      wakeEmbedChrome();return;
+    }
+    document.body.classList.add('idle');
+  },4000);
+}
 function wakeUI(){
-  if(SCR||EMBED)return; /* no chrome to wake or put to sleep */
+  if(SCR)return; /* no chrome to wake or put to sleep */
+  if(EMBED){wakeEmbedChrome();return;}
   var now=performance.now();
   if(document.body.classList.contains('idle'))
     document.body.classList.remove('idle');
@@ -4195,12 +4337,106 @@ function wakeUI(){
     document.body.classList.add('idle');
   },10000);
 }
-if(!SCR&&!EMBED){
+if(!SCR){
   ['pointerdown','pointermove','wheel','keydown','touchstart']
     .forEach(function(ev){
       window.addEventListener(ev,wakeUI,{passive:true});
     });
   wakeUI();
+}
+/* ---- embed fullscreen state ----
+   The host announces entry and exit by postMessage
+   ({type:'sunrise-fullscreen',value:true/false}); the
+   frame also watches itself: a native fullscreenchange,
+   and the frame's own size filling the screen, both
+   count as entry, and shrinking back to the strip
+   counts as exit for a fullscreen that size or native
+   opened. A host-opened fullscreen is closed only by
+   the host (or the cross asking it to), never by a
+   size guess -- a short landscape phone in fullscreen
+   is not the viewing strip. */
+function embedFrameFillsScreen(){
+  var sw=window.screen?window.screen.width:0,
+      sh=window.screen?window.screen.height:0;
+  if(!sw||!sh)return false;
+  var iw=window.innerWidth,ih=window.innerHeight;
+  /* sorted dims: orientation swaps screen w/h on some
+     browsers, and the strip (full width, short height)
+     must never match on one axis alone */
+  var a=Math.min(iw,ih),b=Math.max(iw,ih),
+      c=Math.min(sw,sh),d=Math.max(sw,sh);
+  return a>=c-4&&b>=d-4;
+}
+function setEmbedFullscreen(on,source){
+  if(!EMBED)return;
+  on=!!on;
+  if(on===EMBED_FS){
+    if(on&&source==='host')EMBED_FS_SOURCE='host';
+    return;
+  }
+  EMBED_FS=on;
+  EMBED_FS_SOURCE=on?(source||'host'):null;
+  document.body.classList.toggle('embed-fs',on);
+  if(typeof el!=='undefined'&&el)
+    el.style.touchAction=on?'none':'pan-y';
+  if(on){
+    /* the landscape already playing continues under the
+       chrome; the bar names it, shows for four seconds,
+       then slides away. No clock joins it. */
+    lastInteract=performance.now();
+    lastMouseAt=performance.now();
+    if(typeof tour!=='undefined'&&tour)
+      setActive(tour.entry.active);
+    else if(typeof currentView!=='undefined')
+      setActive(currentView==='planet'?'solar':currentView);
+    wakeEmbedChrome();
+  }else{
+    if(embedChromeTimer){
+      clearTimeout(embedChromeTimer);embedChromeTimer=null;}
+    document.body.classList.remove('idle');
+    /* back to the strip: pure landscape again. A hand
+       that took the camera over (or a flight still
+       travelling) hands it back to the unlocked
+       programme, joined on the motion from wherever
+       the frame is; a tour already playing simply
+       continues, seamless. */
+    if(typeof pointers!=='undefined')pointers.clear();
+    if(typeof pinchDist!=='undefined')pinchDist=0;
+    if(typeof inertia!=='undefined'){
+      inertia.active=false;inertia.x=inertia.y=0;}
+    if(typeof fly!=='undefined'&&fly)fly=null;
+    if(typeof tour!=='undefined'&&!tour
+        &&typeof startTour==='function')
+      startTour(typeof currentView!=='undefined'
+        ?currentView:'earth');
+    lastInteract=performance.now();
+  }
+}
+function checkEmbedSize(){
+  if(!EMBED)return;
+  if(!EMBED_FS){
+    if(embedFrameFillsScreen())
+      setEmbedFullscreen(true,'size');
+  }else if(EMBED_FS_SOURCE!=='host'
+      &&!embedFrameFillsScreen()
+      &&window.innerHeight<=360){
+    /* shrunk back to the strip without a word from the
+       host: the window is scenery again, and its touch
+       must scroll the host page, never trap the finger */
+    setEmbedFullscreen(false,'size');
+  }
+}
+if(EMBED){
+  var onFsChange=function(){
+    var fsEl=document.fullscreenElement
+      ||document.webkitFullscreenElement;
+    if(fsEl)setEmbedFullscreen(true,'native');
+    else if(EMBED_FS&&EMBED_FS_SOURCE!=='host')
+      setEmbedFullscreen(false,'native');
+  };
+  document.addEventListener('fullscreenchange',onFsChange);
+  document.addEventListener('webkitfullscreenchange',
+    onFsChange);
 }
 /* pointer rest: entering the roam or clock mode starts a
    two-second count; stillness hides the cursor, movement
@@ -4496,7 +4732,9 @@ function pickTourEntry(prevKey){
   return tourEntryFor(key);
 }
 function startTour(prevKey){
-  var entry=pickTourEntry(prevKey);
+  startTourEntry(pickTourEntry(prevKey));
+}
+function startTourEntry(entry){
   var seed=Math.random();
   var first=entry.evaluate(0,seed);
   var chord=first.pos.distanceTo(camera.position);
@@ -4557,7 +4795,7 @@ function embedStart(){
    strip of scenery beside the reading, never competing
    with it; fullscreen it returns to full cinematic pace */
 function embedPace(){
-  var pace=window.innerHeight<=360?0.7:1;
+  var pace=!EMBED_FS&&window.innerHeight<=360?0.7:1;
   if(REDUCED)pace*=0.35;
   return pace;
 }
@@ -4629,7 +4867,7 @@ function farMode(){
     camera.position.distanceTo(target)>80;
 }
 el.addEventListener('pointerdown',function(e){
-  if(SCR||EMBED)return; /* no hand on the camera, ever */
+  if(SCR||embedLocked())return; /* no hand on the strip */
   /* first touch after idle only wakes the menu */
   tapSwallow=document.body.classList.contains('idle');
   wakeUI();
@@ -4645,11 +4883,11 @@ el.addEventListener('pointerdown',function(e){
   }
   var now=performance.now();
   if(pointers.size===1&&!tapSwallow&&now-lastTap<320&&!farMode())
-    goView('sunrise');
+    goView(EMBED&&EMBED_LEVEL<2?'earth':'sunrise');
   lastTap=now;
 });
 el.addEventListener('pointermove',function(e){
-  if(SCR||EMBED||!pointers.has(e.pointerId))return;
+  if(SCR||embedLocked()||!pointers.has(e.pointerId))return;
   var prev=pointers.get(e.pointerId);
   var dx=e.clientX-prev.x,dy=e.clientY-prev.y;
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,
@@ -4676,7 +4914,7 @@ el.addEventListener('pointermove',function(e){
 });
 var raycaster=new THREE.Raycaster();
 function endPointer(e){
-  if(SCR||EMBED)return;
+  if(SCR||embedLocked())return;
   var wasSingle=pointers.size===1;
   pointers.delete(e.pointerId);
   if(pointers.size<2)pinchDist=0;
@@ -4707,7 +4945,7 @@ function endPointer(e){
 el.addEventListener('pointerup',endPointer);
 el.addEventListener('pointercancel',endPointer);
 el.addEventListener('wheel',function(e){
-  if(EMBED)return; /* the wheel scrolls the host page */
+  if(embedLocked())return; /* the wheel scrolls the host */
   e.preventDefault();if(SCR)return;
   fly=null;inertia.active=false;lastInteract=performance.now();
   viewPristine=false;idleShot=null;driftT=0;cancelTour(true);
@@ -4715,7 +4953,7 @@ el.addEventListener('wheel',function(e){
   zoomCamera(Math.exp(e.deltaY*0.0011));
 },{passive:false});
 window.addEventListener('keydown',function(e){
-  if(SCR||EMBED)return;
+  if(SCR||embedLocked())return;
   inertia.active=false;
   lastInteract=performance.now();
   if(e.key.indexOf('Arrow')===0||e.key==='+'||e.key==='='
@@ -4723,7 +4961,7 @@ window.addEventListener('keydown',function(e){
     viewPristine=false;idleShot=null;driftT=0;cancelTour(true);}
   var names=['sunrise','aurora','earth','moon','wide','solar'];
   if(e.key>='1'&&e.key<='6')goView(names[+e.key-1]);
-  else if(e.key==='7')toggleClockMode();
+  else if(e.key==='7'&&!EMBED)toggleClockMode();
   else if(e.key==='ArrowLeft'){if(clockMode)exitClockMode(true);
     rotateCamera(46,0);}
   else if(e.key==='ArrowRight'){if(clockMode)exitClockMode(true);
@@ -5161,7 +5399,8 @@ function finishEntry(){
 
 function resize(){
   var w=window.innerWidth,h=window.innerHeight;
-  if(EMBED)renderer.setPixelRatio(embedPixelRatio());
+  if(EMBED){checkEmbedSize();
+    renderer.setPixelRatio(embedPixelRatio());}
   renderer.setSize(w,h);
   camera.aspect=w/h;camera.updateProjectionMatrix();
   /* during entry measurement the render targets keep
@@ -5408,8 +5647,10 @@ function animate(){
     }
   }else if(clockMode){
     updateClockTour(dt);
-  }else if(EMBED){
+  }else if(embedLocked()){
     if(tour)updateTour(dt*embedPace());
+  }else if(REDUCED&&tour){
+    updateTour(EMBED?dt*embedPace():dt);
   }else if(inertia.active&&pointers.size===0){
     rotateCamera(inertia.x*dt,inertia.y*dt);
     var decay=Math.exp(-dt*2.3);
@@ -5433,7 +5674,7 @@ function animate(){
        needs a short momentum blend back onto the shot,
        and even that never brakes to a freeze. */
     if(tour){
-      updateTour(dt);
+      updateTour(EMBED?dt*embedPace():dt);
     }else if(viewPristine&&VIEW_DUR[currentView]){
       viewShotT+=dt;
       if(currentView==='sunrise')
@@ -5452,7 +5693,8 @@ function animate(){
         /* on to another landscape, chosen at random,
            joined on the motion -- never a park, never
            an aimless drift */
-        startTour(currentView);updateTour(dt);
+        startTour(currentView);
+        updateTour(EMBED?dt*embedPace():dt);
       }else{
         if(!idleShot||idleShot.view!==currentView)
           idleShot={view:currentView,t0:viewShotT,
@@ -5478,7 +5720,8 @@ function animate(){
         &&performance.now()-lastInteract>24000){
       /* the hand took over, then left the frame alone:
          the themed montage resumes from exactly here */
-      startTour(currentView);updateTour(dt);
+      startTour(currentView);
+      updateTour(EMBED?dt*embedPace():dt);
     }else{
       applyDrift(dt);
     }
@@ -5533,7 +5776,7 @@ function animate(){
      the whole-system view -- and the real lens eases
      toward it like a slow zoom, never a step */
   var targetFov=desiredFov!==null?desiredFov:houseFov();
-  if(EMBED){
+  if(embedLocked()){
     /* a wide strip would otherwise stretch the horizontal
        field past 100 degrees and drag the sun and stray
        planets into landscapes that never invited them */
