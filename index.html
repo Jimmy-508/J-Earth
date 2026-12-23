@@ -861,6 +861,7 @@ var cloudVert='varying vec3 vDir;void main(){vDir=normalize(position);'+
 var cloudFrag=[
  'uniform float uTime;uniform float uSeed;uniform float uCover;uniform float uOpacity;',
  'uniform float uFlow;uniform float uMode;uniform vec3 uSunDir;',
+ 'uniform float uR;',
  'uniform samplerCube uCube;',
  'varying vec3 vDir;',
  NOISE_GLSL,
@@ -901,12 +902,16 @@ var cloudFrag=[
  '  float silver=pow(clamp(alpha*(1.0-alpha)*3.6,0.0,1.0),1.5)*clamp(sunAmt+0.3,0.0,1.0);',
  '  col+=silver*vec3(0.34,0.31,0.26);',
  '  float a=clamp(alpha,0.0,1.0)*uOpacity;',
+ /* pulled far, the cirrus grain would read as noise on a
+    small disc: thin it out so the deck below leads */
+ '  if(uMode>1.5)a*=mix(1.0,0.40,',
+ '    smoothstep(4.2,9.0,length(cameraPosition)/uR));',
  '  gl_FragColor=vec4(col,a);',
  '}'].join('\n');
 function cloudMaterial(cubeTex,seed,cover,opacity,flow,mode){
   return new THREE.ShaderMaterial({
     uniforms:{uTime:{value:0},uSeed:{value:seed},uCover:{value:cover},
-      uOpacity:{value:opacity},uFlow:{value:flow},uMode:{value:mode},
+      uOpacity:{value:opacity},uFlow:{value:flow},uMode:{value:mode},uR:{value:R},
       uSunDir:{value:new THREE.Vector3(1,0,0)},uCube:{value:cubeTex}},
     vertexShader:cloudVert,fragmentShader:cloudFrag,
     transparent:true,depthWrite:false,premultipliedAlpha:mode===1,
@@ -932,7 +937,7 @@ var cloudTex=loadTex(TEX_DATA['earth-clouds.jpg'],'#000000');
 function realCloudMaterial(shadow){
   return new THREE.ShaderMaterial({
     uniforms:{uMap:{value:cloudTex},uSunDir:{value:new THREE.Vector3(1,0,0)},
-      uOffset:{value:0},uShadow:{value:shadow?1:0}},
+      uOffset:{value:0},uShadow:{value:shadow?1:0},uR:{value:R}},
     vertexShader:[
       'varying vec2 vUv;varying vec3 vNormalW;varying vec3 vWorldPos;',
       'varying vec3 vDir;',
@@ -942,7 +947,7 @@ function realCloudMaterial(shadow){
       '  gl_Position=projectionMatrix*viewMatrix*w;}'].join('\n'),
     fragmentShader:[
       'uniform sampler2D uMap;uniform vec3 uSunDir;',
-      'uniform float uOffset;uniform float uShadow;',
+      'uniform float uOffset;uniform float uShadow;uniform float uR;',
       'varying vec2 vUv;varying vec3 vNormalW;varying vec3 vWorldPos;',
       'varying vec3 vDir;',
       NOISE_GLSL,
@@ -952,8 +957,8 @@ function realCloudMaterial(shadow){
          reads as vapour with depth instead of grey paint --
          and stays structured when the camera comes close,
          where the map alone would go soft */
-      'float cloudDens(vec2 uv,vec3 dir,float detail){',
-      '  float base=texture2D(uMap,uv,-0.35*detail).r;',
+      'float cloudDens(vec2 uv,vec3 dir,float detail,float bias){',
+      '  float base=texture2D(uMap,uv,bias).r;',
       '  float billow=fbm3(dir*14.0+vec3(uOffset*40.0,0.0,3.1));',
       '  float wisp=noise3(dir*46.0+vec3(uOffset*90.0,7.7,0.0));',
       '  float d=base+(billow-0.5)*0.34*detail',
@@ -964,19 +969,25 @@ function realCloudMaterial(shadow){
       '  vec3 N=normalize(vNormalW);vec3 L=normalize(uSunDir);',
       '  float ndl=dot(N,L);',
       '  vec3 V=normalize(cameraPosition-vWorldPos);',
-      '  float camDist=length(cameraPosition-vWorldPos);',
-      /* procedural structure fades in as the lens closes,
-         so from afar the real weather map leads and up
-         close the billows carry the detail */
-      '  float detail=mix(0.55,1.25,',
-      '    smoothstep(9.0,2.6,camDist));',
+      /* distance bands in earth radii, shared with the
+         surface below: close in (sunrise/aurora) the
+         billows carry the detail on a sharpened mip;
+         pulled back to the whole disc both ease off, and
+         far away a blurred mip plus faint structure keep
+         the deck vapour-soft instead of hard-edged */
+      '  float dR=length(cameraPosition)/uR;',
+      '  float closeUp=smoothstep(3.6,2.4,dR);',
+      '  float farSoft=smoothstep(4.2,9.0,dR);',
+      '  float detail=mix(0.30,1.25,closeUp);',
+      '  float cloudBias=mix(0.0,-0.44,closeUp)+0.50*farSoft;',
       /* shadow shell samples the deck nudged sunward */
       '  vec2 uv=vUv+vec2(uOffset,0.0);',
       '  if(uShadow>0.5)uv+=vec2(L.x,-L.y)*0.012;',
-      '  float dens=cloudDens(uv,vDir,detail);',
+      '  float dens=cloudDens(uv,vDir,detail,cloudBias);',
       /* soft vapour edge: a wide, eased alpha ramp, thin
          veils at the fringe, near-solid only in the cores */
-      '  float alpha=smoothstep(0.10,0.86,dens);',
+      '  float alpha=smoothstep(mix(0.10,0.04,farSoft),',
+      '    mix(0.86,0.98,farSoft),dens);',
       '  alpha=pow(alpha,1.35);',
       '  if(uShadow>0.5){',
       /* cloud shadows belong to daylight; never let the
@@ -1002,9 +1013,9 @@ function realCloudMaterial(shadow){
          one for billow relief and a far one for whole
          systems shading their neighbours */
       '  float densNear=cloudDens(uv+vec2(L.x,-L.y)*0.010,',
-      '    vDir,detail);',
+      '    vDir,detail,cloudBias);',
       '  float densFar=texture2D(uMap,',
-      '    uv+vec2(L.x,-L.y)*0.030).r;',
+      '    uv+vec2(L.x,-L.y)*0.030,cloudBias+0.6).r;',
       '  float selfSh=clamp(1.18-densNear*0.55-densFar*0.42,',
       '    0.38,1.08);',
       '  col*=mix(1.0,selfSh,clamp(diffuse+0.25,0.0,1.0));',
@@ -1019,6 +1030,11 @@ function realCloudMaterial(shadow){
       /* silver lining on thin edges facing the sun */
       '  float fwd=pow(clamp(dot(V,-L)*0.5+0.5,0.0,1.0),5.0);',
       '  col+=fwd*transmit*0.28*vec3(0.55,0.42,0.30);',
+      /* aerial perspective: far away the deck loses a
+         little contrast into the blue, like a real
+         full-disc photograph */
+      '  col=mix(col,dot(col,vec3(0.333))',
+      '    *vec3(0.94,0.98,1.06),farSoft*0.18);',
       /* limb thinning: the deck feathers out at the
          silhouette instead of ending in a cut shell edge */
       '  float ndv=max(dot(N,V),0.0);',
@@ -1069,7 +1085,7 @@ var earthNightTex=loadTex(TEX_DATA['earth-night.jpg'],'#05070f');
 var earthMat=new THREE.ShaderMaterial({
   uniforms:{uMap:{value:earthDayTex},uNight:{value:earthNightTex},
     uSunDir:{value:SUN_DIR},uTime:{value:0},uClock:{value:0},
-    uMotion:{value:REDUCED?0:1}},
+    uMotion:{value:REDUCED?0:1},uR:{value:R}},
   vertexShader:[
     'varying vec2 vUv;varying vec3 vDir;varying vec3 vNormalW;varying vec3 vWorldPos;',
     'void main(){vUv=uv;vDir=normalize(position);',
@@ -1079,7 +1095,7 @@ var earthMat=new THREE.ShaderMaterial({
   fragmentShader:[
     'uniform sampler2D uMap;uniform sampler2D uNight;',
     'uniform vec3 uSunDir;uniform float uTime;',
-    'uniform float uClock;uniform float uMotion;',
+    'uniform float uClock;uniform float uMotion;uniform float uR;',
     'varying vec2 vUv;varying vec3 vDir;varying vec3 vNormalW;varying vec3 vWorldPos;',
     NOISE_GLSL,
     /* The night map arrives sRGB-decoded, so a mid-bright
@@ -1098,13 +1114,18 @@ var earthMat=new THREE.ShaderMaterial({
     '}',
     'void main(){',
     '  vec3 dirL=normalize(vDir);',
-    /* close-range clarity: as the lens nears the surface a
-       sharper mip is read (negative bias) and procedural
-       micro-relief fades in, so the ground keeps structure
-       instead of dissolving into low-resolution softness;
-       from afar both vanish and the real map leads */
-    '  float camDist=length(cameraPosition-vWorldPos);',
-    '  float closeUp=smoothstep(8.5,2.4,camDist);',
+    /* clarity in distance bands (earth radii): close in
+       (sunrise/aurora, under ~2.4R) a sharpened mip and
+       procedural micro-relief keep the ground structured;
+       across the whole-disc framing (2.4-3.6R) both ease
+       smoothly back to neutral so the planet reads like a
+       photograph, not a hard cut-out; farther still a
+       blurred mip, aerial haze and a stronger limb melt
+       the disc into space and stop coastline shimmer.
+       One continuous curve, no steps. */
+    '  float dR=length(cameraPosition)/uR;',
+    '  float closeUp=smoothstep(3.6,2.4,dR);',
+    '  float farSoft=smoothstep(4.2,9.0,dR);',
     /* pixel footprint in direction space: each procedural
        octave fades as its wavelength nears one pixel, so
        the surface never sparkles with aliased grain on a
@@ -1123,7 +1144,8 @@ var earthMat=new THREE.ShaderMaterial({
        minification distances it reads one mip too sharp
        and coastlines shimmer, so ease it off there */
     '  float mipBias=-closeUp*mix(0.25,1.0,',
-    '    smoothstep(0.0035,0.0010,footprint));',
+    '    smoothstep(0.0035,0.0010,footprint))',
+    '    +0.55*farSoft;',
     '  vec3 tex=texture2D(uMap,vUv,mipBias).rgb;',
     '  vec3 N=normalize(vNormalW);',
     '  vec3 L=normalize(uSunDir);',
@@ -1132,15 +1154,23 @@ var earthMat=new THREE.ShaderMaterial({
     '  float detail=0.5+(noise3(vDir*95.0)-0.5)*detailFade;',
     '  float micro=0.5+(fbm3(vDir*260.0+4.7)-0.5)*microFade;',
     '  float grain=0.5+(noise3(vDir*720.0+9.3)-0.5)*grainFade;',
-    '  vec3 landCol=tex*(0.94+0.12*detail);',
+    '  float detailAmp=mix(0.40,1.0,closeUp)',
+    '    *(1.0-0.45*farSoft);',
+    '  vec3 landCol=tex*(1.0+(detail-0.5)*0.12*detailAmp);',
     '  landCol*=1.0+closeUp*((micro-0.5)*0.30',
     '    +(grain-0.5)*0.13);',
     '  float currents=noise3(vDir*5.0+vec3(uTime*0.004,0.0,0.0));',
     '  vec3 oceanCol=mix(tex*0.86,tex*1.10+vec3(0.0,0.025,0.045),currents);',
     '  float oceanLum=dot(oceanCol,vec3(0.333));',
     '  oceanCol=mix(oceanCol,oceanLum*vec3(0.72,0.92,1.18),0.24);',
-    '  oceanCol*=0.98+0.04*detail;',
+    '  oceanCol*=1.0+(detail-0.5)*0.04*detailAmp;',
     '  vec3 albedo=mix(landCol,oceanCol,ocean);',
+    /* aerial haze with distance: contrast eases toward a
+       pale blue-grey, the way air between lens and ground
+       softens a real full-disc shot */
+    '  float albLum=dot(albedo,vec3(0.30,0.45,0.25));',
+    '  albedo=mix(albedo,albLum*vec3(0.90,0.97,1.10)',
+    '    +vec3(0.012,0.020,0.038),farSoft*0.30);',
     '  float ndl=dot(N,L);',
     /* wrapped diffuse: scattered skylight past the terminator */
     '  float diffuse=pow(clamp((ndl+0.13)/1.13,0.0,1.0),1.14);',
@@ -1178,7 +1208,7 @@ var earthMat=new THREE.ShaderMaterial({
        core reads a sharper mip than the screen asks for */
     /* a sharpened mip for the core, a blurred mip for
        the halo: two samples instead of a tap kernel */
-    '    float core=citySignal(vUv,-0.85);',
+    '    float core=citySignal(vUv,-0.85+0.40*farSoft);',
     '    float halo=citySignal(vUv,2.1);',
     /* barely-there twinkle, stronger in the bright cores,
        never a strobe; frozen under reduced motion */
@@ -1205,13 +1235,15 @@ var earthMat=new THREE.ShaderMaterial({
     '    vec3 waveN=normalize(N+vec3(wn1,wn2,wn1*wn2)*0.05);',
     '    vec3 H=normalize(L+V);',
     '    float specFade=1.0-smoothstep(0.35,0.70,footprint*120.0);',
-    '    float spec=pow(max(dot(waveN,H),0.0),220.0)*ocean*0.55*specFade;',
+    '    float spec=pow(max(dot(waveN,H),0.0),220.0)*ocean*0.55*specFade',
+    '      *(1.0-0.5*farSoft);',
     '    float sheen=pow(max(dot(N,H),0.0),22.0)*ocean*0.10;',
     '    col+=(spec+sheen)*vec3(1.0,0.93,0.82)*clamp(ndl+0.25,0.0,1.0);',
     '  }',
     /* Rayleigh limb: blue by day, warming through twilight */
     '  vec3 rayleigh=mix(vec3(0.20,0.44,0.98),vec3(0.95,0.48,0.20),term*0.75);',
-    '  col+=fres*rayleigh*(0.020+0.60*diffuse+0.30*term);',
+    '  col+=fres*rayleigh*(0.020+0.60*diffuse+0.30*term)',
+    '    *(1.0+0.85*farSoft);',
     '  gl_FragColor=vec4(col,1.0);',
     '}'].join('\n')});
 earthMat.extensions={derivatives:true};
@@ -1278,7 +1310,12 @@ function atmoMaterial(strength,scale){
       '  float a=halo*uStrength*',
       '    (0.06+day*0.52+term*(0.14+0.78*amberArc)',
       '     +ember*(0.04+0.30*contact)+nightF*0.17)',
-      '    *(0.78+0.40*clamp(phase,0.0,1.4));',
+      '    *(0.78+0.40*clamp(phase,0.0,1.4))',
+      /* from afar the halo carries more of the edge, so
+         the disc dissolves into space instead of ending
+         in a drawn circle; near shots are untouched */
+      '    *(1.0+0.38*smoothstep(4.2,9.0,',
+      '      length(cameraPosition)/uR));',
       /* chroma-preserving filmic rolloff: only the contact
          arc reaches incandescent, the blue stays pure */
       '  float maxC=max(col.r,max(col.g,col.b));',
@@ -1916,11 +1953,16 @@ var PLANET_VERT=[
  '  gl_Position=projectionMatrix*viewMatrix*w;}'].join('\n');
 var PLANET_FRAG=[
  'uniform sampler2D uMap;uniform vec3 uSunDir;uniform vec3 uCenter;',
- 'uniform vec3 uRimColor;uniform float uRimStrength;',
+ 'uniform vec3 uRimColor;uniform float uRimStrength;uniform float uRadius;',
  'uniform vec3 uRingN;uniform float uRingInner;uniform float uRingOuter;',
  'varying vec2 vUv;varying vec3 vNormalW;varying vec3 vWorldPos;',
  'void main(){',
- '  vec3 tex=texture2D(uMap,vUv).rgb;',
+ /* subject framing sits near 5 radii and stays crisp;
+    beyond that a blurred mip and light haze keep a
+    distant globe from reading as a hard sticker */
+ '  float dR=length(cameraPosition-uCenter)/max(uRadius,0.001);',
+ '  float farSoft=smoothstep(5.0,11.0,dR);',
+ '  vec3 tex=texture2D(uMap,vUv,0.5*farSoft).rgb;',
  '  vec3 N=normalize(vNormalW);vec3 L=normalize(uSunDir);',
  '  vec3 V=normalize(cameraPosition-vWorldPos);',
  '  float ndl=dot(N,L);',
@@ -1937,6 +1979,9 @@ var PLANET_FRAG=[
  '  float fillLum=pow(max(dot(tex,vec3(0.30,0.45,0.25)),0.0),0.6);',
  '  vec3 fillAlbedo=mix(vec3(fillLum),tex*1.4,0.35);',
  '  col+=fillAlbedo*vec3(0.40,0.52,0.80)*0.20*nightSide*fillShape;',
+ '  float texLum=dot(tex,vec3(0.30,0.45,0.25));',
+ '  col=mix(col,texLum*vec3(0.92,0.97,1.06)',
+ '    *(0.10+1.05*diff),farSoft*0.22);',
  '  float term=exp(-pow(ndl/0.16,2.0));',
  '  float ember=exp(-pow((ndl+0.10)/0.08,2.0));',
  '  col*=mix(vec3(1.0),vec3(1.12,0.80,0.60),term*0.38);',
@@ -1953,7 +1998,8 @@ var PLANET_FRAG=[
  '        col*=1.0-sh*0.55*clamp(diff*1.6,0.0,1.0);}}}',
  '  float fres=pow(1.0-max(dot(N,V),0.0),3.0);',
  '  float backlit=pow(clamp(dot(V,-L)*0.5+0.5,0.0,1.0),3.0);',
- '  col+=fres*uRimColor*uRimStrength*(0.08+0.85*diff+1.15*backlit+0.55*term);',
+ '  col+=fres*uRimColor*uRimStrength*(0.08+0.85*diff+1.15*backlit+0.55*term)',
+ '    *(1.0+0.7*farSoft);',
  '  gl_FragColor=vec4(col,1.0);',
  '}'].join('\n');
 
@@ -2122,7 +2168,7 @@ PLANETS.forEach(function(p){
         function(){p.mat.uniforms.uMap.value=
           bakePlanetTexture(p.type);})},
       uSunDir:{value:new THREE.Vector3(1,0,0)},
-      uCenter:{value:p.pos},
+      uCenter:{value:p.pos},uRadius:{value:p.r},
       uRimColor:{value:new THREE.Vector3(p.rim[0],p.rim[1],p.rim[2])},
       uRimStrength:{value:p.rimS},
       uRingN:{value:p.axis},
