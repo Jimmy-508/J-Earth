@@ -439,7 +439,7 @@ if(SCR){
   }else{
     var creditEl=document.createElement('div');
     creditEl.id='credit';
-    creditEl.innerHTML='© Designed by Jimmy Lin · v1.8.2<br>'+
+    creditEl.innerHTML='© Designed by Jimmy Lin · v1.8.3<br>'+
       '<span style="font-size:10.5px;letter-spacing:.08em">'+
       'Textures: Solar System Scope · CC BY 4.0</span>';
     creditEl.style.textAlign='right';
@@ -5197,7 +5197,14 @@ var BLOOM={enabled:true,scale:0.5,levels:5,strength:0.34,
        resolve path changes. */
     if(/intel/i.test(gpu)&&!/arc/i.test(gpu))
       BLOOM.intelIntegrated=true;
-    BLOOM.safeResolve=BLOOM.intelIntegrated||BLOOM.appleTouch;
+    /* NVIDIA discrete GPUs through ANGLE/D3D11 show the
+       same stair-stepped black tiles on the HalfFloat MSAA
+       path (RTX A400, bisected live 2026-12-26: the block
+       tracks the aurora's HDR-writing pass and vanishes
+       when bloom is bypassed or the aurora renders flat);
+       they take the safe resolve too. */
+    BLOOM.safeResolve=BLOOM.intelIntegrated||BLOOM.appleTouch
+      ||/nvidia|geforce|quadro/i.test(gpu);
     BLOOM.sceneType=BLOOM.safeResolve
       ?THREE.UnsignedByteType:BLOOM.type;
   }catch(e){BLOOM.enabled=false;}
