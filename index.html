@@ -5503,11 +5503,11 @@ function entryTierFromMs(ms){
 var entryPhase='boot'; /* boot -> measure -> present -> done */
 var entryFrameChecked=false,entryPresentResets=0;
 var entryWarm=0,entryTimes=[],entryPresented=0;
-var entryPresentStart=0,entryGl=null;
+var entryPresentStart=0,entryGl=null,entrySettleStart=0;
 var entryPx=new Uint8Array(4);
 var ENTRY_TOUCH=navigator.maxTouchPoints>0;
 function beginPresentPhase(){
-  entryPhase='present';entryPresented=0;
+  entryPhase='present';entryPresented=0;entrySettleStart=0;
   entryPresentStart=performance.now();
   var veil=document.getElementById('veil');
   if(veil){
@@ -5974,6 +5974,7 @@ function animate(){
             BLOOM.enabled=false;
             entryPresented=0;
             entryPresentStart=performance.now();
+            entrySettleStart=0;
           }
         }catch(e){}
       }
@@ -5981,8 +5982,24 @@ function animate(){
       var needFrames=BLOOM.software?2:(ENTRY_TOUCH?8:7);
       var needMs=BLOOM.software?0:(ENTRY_TOUCH?350:250);
       if(entryPresented>=needFrames
-         &&performance.now()-entryPresentStart>=needMs)
-        finishEntry();
+         &&performance.now()-entryPresentStart>=needMs){
+        /* proof passed -- but a healthy readback proves the
+           buffer, not the screen: on some GPU/driver paths
+           the compositor still owes tiles while the buffer
+           already reads whole, and lifting the veil then
+           shows black blocks until presentation catches
+           up. Hold for a settle of continuously flowing
+           frames so the compositor can flush every tile
+           before the reveal; the grid check above keeps
+           running and a trip restarts the settle with the
+           proof. The 6s cap keeps a pathological path
+           from holding the veil forever. */
+        var settleMs=BLOOM.software?0:(ENTRY_TOUCH?1500:1000);
+        if(!entrySettleStart)entrySettleStart=performance.now();
+        if(performance.now()-entrySettleStart>=settleMs
+           ||performance.now()-entryPresentStart>=6000)
+          finishEntry();
+      }
     }
   }
 }
