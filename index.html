@@ -34,12 +34,12 @@
   html,body{height:100%;overflow:hidden;background:#01030a}
   body{font-family:"PingFang TC","PingFang SC","Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif;
        color:#eaf2ff;user-select:none;-webkit-user-select:none;touch-action:none}
-  #scene{position:fixed;inset:0}
+  #scene{position:fixed;inset:0;height:calc(100% + var(--vp-gap,0px))}
   #scene canvas{display:block}
-  #vignette{position:fixed;inset:0;pointer-events:none;z-index:3;
+  #vignette{position:fixed;inset:0;height:calc(100% + var(--vp-gap,0px));pointer-events:none;z-index:3;
     background:radial-gradient(ellipse at 50% 46%,transparent 52%,rgba(0,2,10,.42) 100%)}
   #bar{position:fixed;left:50%;transform:translate(-50%,0);z-index:7;
-    bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+    bottom:calc(18px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) - var(--vp-gap,0px));
     display:flex;gap:4px;padding:5px;border-radius:999px;
     background:rgba(8,16,34,.52);border:1px solid rgba(150,190,255,.16);
     backdrop-filter:blur(14px) saturate(1.3);-webkit-backdrop-filter:blur(14px) saturate(1.3);
@@ -72,7 +72,7 @@
     font-size:20px;font-weight:600;letter-spacing:.42em;text-indent:.42em;color:#f2f8ff}
   #chipInfo{margin-top:5px;font-size:12px;font-weight:400;letter-spacing:.14em;color:rgba(205,226,255,.72);white-space:nowrap}
   .chipLine+.chipLine{margin-top:3px}
-  #labels{position:fixed;inset:0;z-index:5;pointer-events:none;overflow:hidden;
+  #labels{position:fixed;inset:0;height:calc(100% + var(--vp-gap,0px));z-index:5;pointer-events:none;overflow:hidden;
     visibility:hidden;transition:opacity .8s ease}
   body.idle #labels{opacity:0}
   body.idle #labels .plabel{pointer-events:none}
@@ -163,7 +163,7 @@
       rgba(255,222,172,.85),transparent);
     box-shadow:0 0 12px rgba(255,205,140,.55)}
   #credit{position:fixed;right:14px;z-index:6;pointer-events:none;
-    bottom:calc(24px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)));
+    bottom:calc(24px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) - var(--vp-gap,0px));
     font-family:Italiana,Didot,Georgia,serif;
     font-size:12.5px;font-weight:400;letter-spacing:.16em;color:rgba(190,212,245,.46);
     transition:opacity .95s ease}
@@ -244,7 +244,7 @@
      then leaves the DOM. Screensaver mode never shows
      it (removed before first paint; the scene fades in
      behind the numerals instead). */
-  #veil{position:fixed;inset:0;z-index:15;
+  #veil{position:fixed;inset:0;height:calc(100% + var(--vp-gap,0px));z-index:15;
     display:flex;align-items:center;justify-content:center;
     background:radial-gradient(ellipse 90% 70% at 50% 64%,
       #0b1a33 0%,#050d1f 46%,#01030a 100%);
@@ -267,7 +267,7 @@
     #bar{gap:2px;padding:4px}
     #bar button{font-size:13px;padding:10px 9px;letter-spacing:.05em;min-height:42px}
     #credit{right:10px;font-size:10px;
-      bottom:calc(72px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)))}
+      bottom:calc(72px + max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px)) - var(--vp-gap,0px)))}
     #chipName{font-size:17px}
     #chipInfo{font-size:11.5px;letter-spacing:.03em}
     .plabel{font-size:12px;padding:6px 8px 6px 7px}
@@ -442,7 +442,7 @@ if(SCR){
   }else{
     var creditEl=document.createElement('div');
     creditEl.id='credit';
-    creditEl.innerHTML='© Designed by Jimmy Lin · v1.8.6<br>'+
+    creditEl.innerHTML='© Designed by Jimmy Lin · v1.8.7<br>'+
       '<span style="font-size:10.5px;letter-spacing:.08em">'+
       'Textures: Solar System Scope · CC BY 4.0</span>';
     creditEl.style.textAlign='right';
@@ -3186,7 +3186,7 @@ var perpUp=UP_Y.clone().addScaledVector(SUN_DIR,-SUN_DIR.y).normalize();
 var perpSide=new THREE.Vector3().crossVectors(perpUp,SUN_DIR).normalize();
 
 function frameDist(base){
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   if(a>=1.15)return base;
   return base*Math.min(1.85,Math.pow(1.15/Math.max(a,0.4),0.72));
 }
@@ -3200,7 +3200,7 @@ function pose(pos,tgt,up,followObj2,followR2,fov){
    slow zooms, never steps. Null means the house lens. */
 var desiredFov=null;
 function houseFov(){
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   if(currentView==='solar')return a<1?60:47;
   return lerp(48,44,aspectMix());
 }
@@ -3208,7 +3208,7 @@ function houseFov(){
    the composed shots interpolate their framing on it
    instead of jumping between two fixed layouts */
 function aspectMix(){
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   var t=clamp((a-0.55)/0.95,0,1);
   return t*t*(3-2*t);
 }
@@ -3415,7 +3415,7 @@ function microPose(p,tSec,arcDeg,dollyAmp,rollDeg){
    moves the focus left on screen; shiftUp>0 moves it
    lower, leaving dark sky above (for the clock). */
 function screenAim(cam,focus,upHint,fov,shiftRight,shiftUp){
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   var toFocus=focus.clone().sub(cam);
   var dist=Math.max(toFocus.length(),0.0001);
   var fwd=toFocus.multiplyScalar(1/dist);
@@ -3681,7 +3681,7 @@ function planetPose(b){
   var side=new THREE.Vector3().crossVectors(ECL_N,out).normalize();
   var dir=out.multiplyScalar(-0.72).addScaledVector(ECL_N,0.40)
     .addScaledVector(side,0.48).normalize();
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   var close=a>=1.15?0.90:1.0;
   var dist=frameDist(Math.max(b.r*4.6,b.r+3.2)*close);
   if(b.id==='saturn')dist=frameDist(39*close);
@@ -3754,7 +3754,7 @@ function wideShotPose(p){
   var dir=SUN_DIR.clone().multiplyScalar(-0.86)
     .addScaledVector(perpSide,0.50)
     .addScaledVector(UP_Y,0.14).normalize();
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   /* portrait: pull toward the anti-sun axis -- a backlit
      wide shot with Earth centred, sun at its limb and
      the moon crossing the frame on its orbit */
@@ -3781,7 +3781,7 @@ function solarShotPose(p){
     .normalize();
   dir.applyAxisAngle(ECL_N,lerp(-0.20,0.24,e));
   dir.addScaledVector(ECL_N,lerp(0.10,-0.14,e)).normalize();
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   var base=a>=1.15?1020
     :clamp(1020*Math.pow(1.15/Math.max(a,0.42),0.95),
       1020,2280);
@@ -3902,7 +3902,7 @@ function frameBelowClock(p,amt){
     .addScaledVector(dir,-p.up.dot(dir));
   if(screenUp.lengthSq()<1e-6)screenUp.copy(UP_Y);
   screenUp.normalize();
-  var a=window.innerWidth/Math.max(window.innerHeight,1);
+  var a=viewW()/Math.max(viewH(),1);
   var drop=dist*(amt!==undefined?amt:(a>=1.15?0.09:0.11));
   p.pos.addScaledVector(screenUp,drop);
   p.target.addScaledVector(screenUp,drop);
@@ -3967,7 +3967,7 @@ function clockBodyPose(id){
     dir=axis.clone().multiplyScalar(axisSign*0.92)
       .addScaledVector(s,0.39).normalize();
   }
-  var asp=window.innerWidth/Math.max(window.innerHeight,1);
+  var asp=viewW()/Math.max(viewH(),1);
   var dist=frameDist(cfg.dist*(asp>=1.15?0.98:1.04));
   var up=axis.clone()
     .applyAxisAngle(dir,cfg.roll*DEG);
@@ -4136,14 +4136,14 @@ function updateClockTour(dt){
    transition into it. Fades and glides, never pops. */
 var passLabel=document.getElementById('passLabel'),
     passName=document.getElementById('passName');
-var passState={name:'',x:window.innerWidth/2,
-  y:window.innerHeight*0.72,opacity:0};
+var passState={name:'',x:viewW()/2,
+  y:viewH()*0.72,opacity:0};
 var _passV=new THREE.Vector3(),_passDir=new THREE.Vector3();
 function updatePassLabel(dt){
   var desired=null;
   var labelTour=clockMode?clockTour:tour;
   if(labelTour){
-    var w=window.innerWidth,h=window.innerHeight;
+    var w=viewW(),h=viewH();
     camera.getWorldDirection(_passDir);
     var project=function(body,label){
       _passV.copy(body.pos).sub(camera.position);
@@ -4402,7 +4402,7 @@ function embedFrameFillsScreen(){
   var sw=window.screen?window.screen.width:0,
       sh=window.screen?window.screen.height:0;
   if(!sw||!sh)return false;
-  var iw=window.innerWidth,ih=window.innerHeight;
+  var iw=viewW(),ih=viewH();
   /* sorted dims: orientation swaps screen w/h on some
      browsers, and the strip (full width, short height)
      must never match on one axis alone */
@@ -4989,8 +4989,8 @@ var raycaster=new THREE.Raycaster();
    claim the sky around the limb, so they are not used */
 function isEmptyAt(x,y){
   var ndc=new THREE.Vector2(
-    (x/window.innerWidth)*2-1,
-    -(y/window.innerHeight)*2+1);
+    (x/viewW())*2-1,
+    -(y/viewH())*2+1);
   raycaster.setFromCamera(ndc,camera);
   var o=raycaster.ray.origin,d=raycaster.ray.direction;
   for(var id in bodies){
@@ -5031,8 +5031,8 @@ function handleTap(e){
   if(farMode()&&!clockMode){
     updateProxies();
     var ndc=new THREE.Vector2(
-      (e.clientX/window.innerWidth)*2-1,
-      -(e.clientY/window.innerHeight)*2+1);
+      (e.clientX/viewW())*2-1,
+      -(e.clientY/viewH())*2+1);
     raycaster.setFromCamera(ndc,camera);
     var hits=raycaster.intersectObjects(pickProxies,false);
     if(hits.length){
@@ -5546,8 +5546,41 @@ function finishEntry(){
   lastMouseAt=performance.now();
 }
 
+/* iOS standalone, translucent status bar: the layout
+   viewport is one status-bar height shorter than the screen
+   and anchored to the top (the opaque style put the same
+   block at the bottom of the screen instead, flush with the
+   physical edge). The screen size is a hardware constant, so
+   the missing height is exact: expose it as --vp-gap and let
+   the scene and the bottom UI grow into it. iOS home-screen
+   apps only (navigator.standalone); tabs, desktop and the exe
+   keep a gap of 0 and behave exactly as before. */
+function vpGap(){
+  if(!window.navigator||window.navigator.standalone!==true
+    ||!window.screen)return 0;
+  var portrait=window.innerHeight>=window.innerWidth;
+  var full=portrait
+    ?Math.max(window.screen.width,window.screen.height)
+    :Math.min(window.screen.width,window.screen.height);
+  var g=full-window.innerHeight;
+  return (g>0&&g<200)?g:0;
+}
+function applyVpGap(){
+  document.documentElement.style.setProperty(
+    '--vp-gap',vpGap()+'px');
+}
+applyVpGap();
+/* The scene element is the size authority: once --vp-gap is
+   applied it is exactly as tall as the visible screen, so all
+   geometry reads the viewport size from it, not the window. */
+var _sceneEl=document.getElementById('scene');
+function viewW(){var w=_sceneEl?_sceneEl.clientWidth:0;
+  return w||window.innerWidth;}
+function viewH(){var h=_sceneEl?_sceneEl.clientHeight:0;
+  return h||window.innerHeight;}
 function resize(){
-  var w=window.innerWidth,h=window.innerHeight;
+  applyVpGap();
+  var w=viewW(),h=viewH();
   if(EMBED){checkEmbedSize();
     renderer.setPixelRatio(embedPixelRatio());}
   renderer.setSize(w,h);
@@ -5673,7 +5706,7 @@ function updateLabels(){
       }
     }
   }
-  var w=window.innerWidth,h=window.innerHeight;
+  var w=viewW(),h=viewH();
   camera.getWorldDirection(_ld);
   LABEL_ORDER.forEach(function(id){
     var b=bodies[id],el2=b.label;
@@ -5929,7 +5962,7 @@ function animate(){
     /* a wide strip would otherwise stretch the horizontal
        field past 100 degrees and drag the sun and stray
        planets into landscapes that never invited them */
-    var _asp=window.innerWidth/Math.max(window.innerHeight,1);
+    var _asp=viewW()/Math.max(viewH(),1);
     if(_asp>1.9)targetFov=Math.min(targetFov,Math.max(24,
       2*Math.atan(Math.tan(38*DEG)/_asp)/DEG));
   }
