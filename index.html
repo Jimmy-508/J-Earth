@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="icon" href="data:,">
 <title>太陽系</title>
 <!-- Planet / Earth / Moon / Sun surface textures:
@@ -230,7 +233,7 @@
      two still seconds, any movement brings it back */
   body.cursor-hide,body.cursor-hide *{cursor:none!important}
   body.scr #bigclock{transition:none}
-  #err{position:fixed;top:14px;left:50%;transform:translateX(-50%);z-index:20;display:none;
+  #err{position:fixed;top:calc(14px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:20;display:none;
     background:rgba(60,8,8,.85);color:#ffd9d9;padding:10px 16px;border-radius:12px;font-size:14px}
   /* entry veil: covers the stage until every texture is
      decoded and uploaded and the full pipeline (bloom
