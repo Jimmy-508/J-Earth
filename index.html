@@ -250,6 +250,18 @@
     background:radial-gradient(ellipse 90% 70% at 50% 64%,
       #0b1a33 0%,#050d1f 46%,#01030a 100%);
     transition:opacity 1s ease}
+  /* v1.8.10: iOS home-screen standalone cold start resolves 100dvh one
+     status-bar inset short (WebKit bug; JLS on plain 100vh stays
+     full-bleed on the same device). In standalone/fullscreen, pin every
+     full-screen layer to 100vh instead; the app grows to full height
+     shortly after launch and fires resize, which viewW/viewH already
+     track. Browser tabs keep the dvh chain above. Same fix as
+     J-Cosmos v2.1.4. */
+  @media (display-mode: standalone), (display-mode: fullscreen){
+    html,body{height:100vh}
+    #scene{height:100vh}
+    #vignette,#labels,#veil{height:100vh}
+  }
   .veil-mark{position:relative;width:132px;height:44px}
   .veil-line{position:absolute;left:0;right:0;bottom:12px;height:1px;
     background:linear-gradient(90deg,transparent,
@@ -443,7 +455,7 @@ if(SCR){
   }else{
     var creditEl=document.createElement('div');
     creditEl.id='credit';
-    creditEl.innerHTML='© Designed by Jimmy Lin · v1.8.9<br>'+
+    creditEl.innerHTML='© Designed by Jimmy Lin · v1.8.10<br>'+
       '<span style="font-size:10.5px;letter-spacing:.08em">'+
       'Textures: Solar System Scope · CC BY 4.0</span>';
     creditEl.style.textAlign='right';
